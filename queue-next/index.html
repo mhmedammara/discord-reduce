@@ -84,7 +84,7 @@
   <div style="text-align:center"><button class="link" id="logBtn">Copy debug log</button></div>
 </section>
 
-<p class="mute small" style="margin-top:28px;opacity:.7">Queue next v2.2.0 · <a href="../">single-video version</a> · <a href="../queue/">previous queue</a></p>
+<p class="mute small" style="margin-top:28px;opacity:.7"><a href="../">Single video</a> · Several videos · v2.2.0</p>
 </main>
 
 <script type="importmap">{"imports":{"mediabunny":"../vendor/mediabunny.min.mjs"}}</script>
@@ -663,7 +663,7 @@ function setMode() {
 // ------------------------------------------------------------ results list
 const CAN_SHARE = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] })); } catch { return false; } })();
 
-/** "Share all" / "Save all", only once nothing is running any more: sharing early would mean leaving before the rest is done. */
+/** "Save all", only once nothing is running any more: saving early would mean leaving before the rest is done. */
 /**
  * Share button behaviour. A share must start inside the tap itself, so the first tap shares the stored files directly.
  * If the phone refuses (it may not like files from private storage), the files are loaded into memory and the button
@@ -677,7 +677,7 @@ function wireShare(btn, parts, msg, label) {
     if (btn.disabled) return;
     try {
       await navigator.share({ files: copies || parts.map(fileFor) }); // nothing awaited before this line
-      msg.hidden = true; copies = null; btn.textContent = label + ' ✓'; parts.forEach(markSaved);
+      msg.hidden = true; copies = null; btn.textContent = 'Shared ✓'; parts.forEach(markSaved);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       note(`share ${copies ? 'from memory ' : ''}failed (${e && e.name}: ${e && e.message})`);
@@ -698,10 +698,13 @@ function buildAllBox(files) {
   if (files.length >= 2) $('allTitle').textContent = `${files.length} files ready`;
 }
 $('saveAllBtn').onclick = async () => {
+  if ($('saveAllBtn').disabled) return; // a second tap must not download everything twice
+  $('saveAllBtn').disabled = true;
   const files = allParts().filter((p) => p.blob);
   $('allMsg').hidden = false; $('allMsg').textContent = `Saving ${files.length} files… look in your Downloads folder. If the phone asks to allow multiple downloads, say yes.`;
   for (const p of files) { downloadPart(p); markSaved(p); await sleep(500); }
   $('allMsg').textContent = `Saved ${files.length} files. Look in your Downloads folder.`;
+  $('saveAllBtn').disabled = false;
 };
 function downloadPart(p) {
   const url = URL.createObjectURL(p.blob);

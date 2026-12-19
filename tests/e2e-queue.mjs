@@ -391,6 +391,17 @@ await scenario('Share: if the phone refuses the stored file, one more tap shares
   const sh = await page.evaluate(() => window.__shared);
   assert.ok(sh && sh.length === 1 && sh[0].length === 1 && /-compressed-part1\.mp4:[1-9]\d+$/.test(sh[0][0]), JSON.stringify(sh));
   assert.equal(await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length), 1);
+  assert.equal((await btn.textContent()).trim(), 'Shared ✓', 'the button says Shared after sharing');
+});
+
+await scenario('every page has the same footer, linking to the other page', async (page) => {
+  await open(page);
+  assert.equal((await page.textContent('main > p:last-of-type')).replace(/\s+/g, ' ').trim(), 'Single video · Several videos · v2.2.0');
+  const hrefs = await page.$$eval('main > p:last-of-type a', (a) => a.map((x) => x.getAttribute('href')));
+  assert.deepEqual(hrefs, ['../']);
+  await page.goto(base.replace(/queue-next\/$/, ''));
+  assert.match(await page.textContent('p.small:last-of-type'), /^Single video · Several videos · v2\.0\.6$/);
+  assert.equal(await page.getAttribute('p.small:last-of-type a', 'href'), 'queue-next/');
 });
 
 await browser.close();
