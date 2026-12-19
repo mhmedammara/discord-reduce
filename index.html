@@ -38,6 +38,8 @@
   <p class="mute">One video at a time, made to fit <b>20 MB</b>. If it can't stay sharp in one piece, it's cut into parts. Everything happens on your phone; nothing is uploaded.</p>
   <label class="btn primary" for="file" style="margin-top:20px">Choose a video</label>
   <input id="file" type="file" accept="video/*">
+  <button id="filesBtn">Choose from Files instead</button>
+  <p class="mute">On Android, if the first button fails with "network error", use this one and pick the video from Downloads, Movies or Camera.</p>
   <p class="mute" id="support" hidden></p>
 </section>
 
@@ -74,6 +76,7 @@
   <h2 id="errTitle">Something went wrong</h2>
   <p id="errMsg"></p>
   <pre id="errDetail"></pre>
+  <button id="errFiles" class="primary" hidden>Choose from Files instead</button>
   <button id="errCopy">Copy details</button>
   <button class="primary" id="errBack">Start over</button>
 </section>
@@ -96,6 +99,7 @@ const MESSAGES = {
   codec: ["This browser can't open that video", 'Try Safari on iPhone or Chrome on Android. If it came from another app, save it to your camera roll first.'],
   cantEncode: ["This browser can't shrink videos", 'On iPhone use Safari (iOS 16.4+). On Android use Chrome.'],
   toobig: ["Couldn't get it small enough", 'Close other apps and try again, or pick a shorter video.'],
+  readfail: ["The phone wouldn't let the browser read this video", 'This happens with videos that only live in Google Photos or the gallery picker. Tap "Choose from Files instead" and pick it from Downloads, Movies or Camera. Or open Google Photos, tap the menu, choose Download, and try again.'],
   generic: ['Something went wrong', 'Close other apps to free memory and try again.'],
 };
 class Friendly extends Error { constructor(code, cause) { super(code); this.code = code; this.cause = cause; } }
@@ -113,7 +117,9 @@ function show(name) {
 }
 function showError(e) {
   console.error(e);
-  const code = e instanceof Friendly && MESSAGES[e.code] ? e.code : 'generic';
+  const readErr = !(e instanceof Friendly) && /network error|NotReadable|NotFound|Timeout|could not be read/i.test(`${e && e.name} ${e && e.message}`);
+  const code = readErr ? 'readfail' : e instanceof Friendly && MESSAGES[e.code] ? e.code : 'generic';
+  $('errFiles').hidden = !(readErr || code === 'unreadable');
   $('errTitle').textContent = MESSAGES[code][0];
   $('errMsg').textContent = MESSAGES[code][1];
   const cause = e instanceof Friendly ? e.cause || e : e;
@@ -463,6 +469,7 @@ function reset() {
 // ------------------------------------------------------------ wiring
 $('file').addEventListener('change', async () => {
   const file = ($('file').files || [])[0];
+  $('file').setAttribute('accept', 'video/*');
   if (!file || busy) return;
   busy = true;
   try {
@@ -510,6 +517,12 @@ $('againBtn').onclick = () => { reset(); show('pick'); };
 $('logBtn').onclick = async () => {
   try { await navigator.clipboard.writeText(navigator.userAgent + '\n' + logLines.join('\n')); $('logBtn').textContent = 'Copied'; } catch { $('logBtn').textContent = 'Could not copy'; }
 };
+function pickFromFiles() { // no accept filter: Android opens the plain file manager instead of the gallery picker
+  $('file').removeAttribute('accept');
+  $('file').click();
+}
+$('filesBtn').onclick = pickFromFiles;
+$('errFiles').onclick = pickFromFiles;
 $('errBack').onclick = () => { reset(); show('pick'); };
 $('errCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('errDetail').textContent); $('errCopy').textContent = 'Copied'; } catch { $('errCopy').textContent = 'Select the text above and copy it'; }
