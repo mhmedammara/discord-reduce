@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>Shrink a video for Discord</title>
+<title>Shrink videos for Discord</title>
 <style>
   :root { --bg:#1e1f22; --card:#2b2d31; --text:#f2f3f5; --mute:#a3a6aa; --accent:#5865f2; --ok:#3ba55d; --bad:#ed4245; }
   * { box-sizing: border-box; }
@@ -45,7 +45,7 @@
   input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
 </style>
 </head>
-<body data-mode="single" data-root="./">
+<body>
 <main>
 
 <section id="s-pick">
@@ -84,14 +84,14 @@
   <div style="text-align:center"><button class="link" id="logBtn">Copy debug log</button></div>
 </section>
 
-<p class="mute small" id="foot" style="margin-top:28px;opacity:.7"></p>
+<p class="mute small" style="margin-top:28px;opacity:.7">v2.3.0</p>
 </main>
 
 <script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
 <script type="module">
 import * as MB from 'mediabunny';
 import * as P from './plan.mjs';
-import * as Q from './queue-next/queue.mjs';
+import * as Q from './queue.mjs';
 
 const { Input, ALL_FORMATS, BlobSource, Output, BufferTarget, Mp4OutputFormat, Conversion, ConversionCanceledError, Quality } = MB;
 const $ = (id) => document.getElementById(id);
@@ -104,26 +104,6 @@ const MAX_HELD = Math.min(8, Math.max(2, Number(params.get('maxheld')) || Q.MAX_
 const DISCORD_AIM = 19_000_000, DISCORD_MAX = 19_900_000;
 const AIM_BYTES = Math.min(DISCORD_AIM, Math.max(500_000, Number(params.get('aim')) || DISCORD_AIM));
 
-// One page, two modes: "several" (queue-next/) and "single" (the root page, made from this file by tools/make-single.mjs).
-const SINGLE = document.body.dataset.mode === 'single';
-const ROOT = document.body.dataset.root || '../';
-const VERSION = '2.3.0';
-const AGAIN = SINGLE ? 'Choose another video' : 'Choose more videos';
-{
-  const link = (href, text) => `<a href="${href}">${text}</a>`;
-  $('foot').innerHTML = `${SINGLE ? 'Single video' : link(ROOT, 'Single video')} · ${SINGLE ? link(ROOT + 'queue-next/', 'Several videos') : 'Several videos'} · v${VERSION}`;
-  if (SINGLE) {
-    document.title = 'Shrink a video for Discord';
-    $('pickTitle').textContent = 'Shrink a video for Discord';
-    $('step1').textContent = 'Pick a video';
-    $('step2').textContent = 'It is shrunk right here on your phone (a long one is cut into parts so it stays sharp)';
-    $('step3').textContent = 'Save it, or share it to Discord';
-    $('filesBtn').textContent = 'Choose a video';
-    $('pickNote').textContent = 'Private: nothing leaves your phone. A video can be up to about 30 minutes.';
-    $('file').removeAttribute('multiple');
-    $('againBtn').textContent = AGAIN;
-  }
-}
 const FORCE_MEMORY = params.get('results') === 'memory'; // test only: skip disk-backed results
 const READ_TIMEOUT = 20000, WRITE_TIMEOUT = 30000, COPY_STALL_LIMIT = 90000;
 const ANALYZE_TIMEOUT = 90000, INIT_TIMEOUT = 60000, READ_ALL_TIMEOUT = 60000, ENCODE_STALL_SECONDS = 45;
@@ -663,7 +643,7 @@ function setMode() {
   $('stopBtn').hidden = !running;
   $('stopBtn').disabled = false; $('stopBtn').textContent = 'Stop';
   $('retryBtn').hidden = running || c.retryable === 0;
-  $('retryBtn').textContent = SINGLE ? 'Try again' : `Try the ${c.retryable} unfinished ${c.retryable === 1 ? 'one' : 'ones'} again`;
+  $('retryBtn').textContent = `Try the ${c.retryable} unfinished ${c.retryable === 1 ? 'one' : 'ones'} again`;
   $('againBtn').hidden = running;
   $('againBtn').classList.toggle('primary', c.retryable === 0 && files.length === 0); // one main button at a time
   buildAllBox(running ? [] : files);
@@ -804,7 +784,7 @@ function resetResults() {
 
 function startBatch(picked) {
   resetResults();
-  const { kept, dropped } = Q.limitFiles(picked, SINGLE ? 1 : Q.MAX_VIDEOS);
+  const { kept, dropped } = Q.limitFiles(picked);
   const bases = Q.uniqueBases(kept.map((f) => f.name));
   items = kept.map((file, i) => ({ file, name: file.name, base: bases[i], size: file.size, state: 'waiting', parts: [], plannedParts: 0, error: '', note: '', planText: '', ui: null }));
   logLines.length = 0;
@@ -862,11 +842,11 @@ $('againBtn').onclick = () => { // finished results that were never shared or sa
   const n = unsavedCount();
   if (n > 0 && !armed) {
     $('againBtn').textContent = `Tap again to discard ${n} unsaved ${n === 1 ? 'part' : 'parts'}`;
-    armed = setTimeout(() => { armed = null; $('againBtn').textContent = AGAIN; }, 4000);
+    armed = setTimeout(() => { armed = null; $('againBtn').textContent = 'Choose more videos'; }, 4000);
     return;
   }
   clearTimeout(armed); armed = null;
-  $('againBtn').textContent = AGAIN;
+  $('againBtn').textContent = 'Choose more videos';
   resetResults();
   show('pick');
   pickVideos();

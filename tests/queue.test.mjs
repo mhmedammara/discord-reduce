@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as Q from '../queue-next/queue.mjs';
+import * as Q from '../queue.mjs';
 import * as P from '../plan.mjs';
 
 test('at most 10 videos per batch, first ones kept', () => {

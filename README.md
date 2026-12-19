@@ -2,21 +2,17 @@
 
 One web page that makes a video fit Discord's **20 MB** limit, entirely on your phone. Nothing is uploaded.
 
-The root page (one video) and `/queue-next/` (up to 10 videos) are **the same page** (`queue-next/index.html`); the root `index.html` is generated from it by `node tools/make-single.mjs` (a unit test fails if it is out of date), so they always look and behave the same.
+The main page takes **1 to 10 videos** and shrinks them one after another (never in parallel: a phone has one or two hardware encoders and little memory, so parallel work is what crashes it).
 
-1. Open the page, tap **Choose a video**.
+1. Open the page, tap **Choose videos**.
 2. Keep the screen on until it finishes. A long video is cut into equal parts so it stays sharp.
 3. Results appear only when everything is done. Tap **Share** (pick Discord) or **Save** on each, or **Save all**.
 
-The previous single-video page is kept on the branch `v1`.
+The previous single-video page is kept on the branch `v1`; the older queue page stays at `/queue/`; `/queue-next/` redirects to the main page.
 
 Size target: results aim for **19.0 MB** and anything over **19.9 MB** is redone smaller, so every file stays under Discord's 20 MB (20,000,000 bytes) while using nearly all of it. Short clips keep up to 1080p when the bitrate is high enough for it to look good; otherwise 720p, then lower, or more parts.
 
-## Several videos at once: `/queue-next/` (and the older `/queue/`)
-
-`/queue/` is the version that has been tried on a real phone and is left untouched. `/queue-next/` adds: results kept on disk and shown only when everything is done, Save all, `-compressed` file names, a free-space check. The tables below describe `/queue-next/` (the old one shows results one by one and pauses at 4 unsaved parts).
-
-`https://<site>/queue/` takes up to **10 videos** and shrinks them **one after another**, never in parallel (a phone has one or two hardware video encoders and little memory, so parallel work is what crashes it). 
+## Limits and reliability
 
 Limits, and why:
 
@@ -36,7 +32,7 @@ What keeps one bad video from breaking the rest:
 - Each encoded part is opened and checked (has video, and the picture is not cut short) before it is kept, so a phone encoder that quietly produces nothing becomes a retry, not a broken file.
 - "Choose more videos" asks before throwing away parts you have not shared or saved.
 
-Tests: `node --test tests/*.test.mjs` (rules) and `node tests/e2e-queue.mjs` (`QUEUE_DIR=queue` tests the old page; it expects the new behaviour, so some checks differ; drives a phone-sized Chromium through mixed batches, results hidden until the end, Save all, a full phone, orphan-file cleanup, the memory-mode pause, Stop and Retry, the 10-video limit, and simulated hung copies, silent and hung encoders, flaky reads and missing private storage; the failure tests check the debug log so they cannot pass without the failure happening). The page also accepts `?maxheld=2&aim=1500000&results=memory` for tests (`results=memory` turns disk results off) (smaller memory cap, smaller size target so short clips split).
+Tests: `node --test tests/*.test.mjs` (rules) and `node tests/e2e-queue.mjs` (drives a phone-sized Chromium through mixed batches, results hidden until the end, Save all, a full phone, orphan-file cleanup, the memory-mode pause, Stop and Retry, the 10-video limit, and simulated hung copies, silent and hung encoders, flaky reads and missing private storage; the failure tests check the debug log so they cannot pass without the failure happening). The page also accepts `?maxheld=2&aim=1500000&results=memory` for tests (smaller memory cap, smaller size target so short clips split, results kept in memory instead of on disk).
 
 ## How it stays reliable on weak phones
 
@@ -49,7 +45,7 @@ Tests: `node --test tests/*.test.mjs` (rules) and `node tests/e2e-queue.mjs` (`Q
 
 ## Files
 
-- `index.html`: the whole app. `plan.mjs`: sizing and splitting rules (tested). `vendor/`: pinned Mediabunny build (MPL-2.0).
+- `index.html`: the whole app. `plan.mjs`: sizing and splitting rules (tested). `queue.mjs`: queue rules (tested). `queue/`: the older queue page, kept as it was. `vendor/`: pinned Mediabunny build (MPL-2.0).
 - `sw.js`: removes the offline cache that older versions installed.
 
 Must be served over https (or localhost). Works in Safari (iOS 16.4+) and Chrome on Android. `npm test` runs the planner tests.

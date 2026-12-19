@@ -1,4 +1,4 @@
-// End-to-end test for the multi-video page (queue/). Serves the repo, drives a phone-sized Chromium and checks:
+// End-to-end test for the multi-video page (the main page). Serves the repo, drives a phone-sized Chromium and checks:
 //   mixed batch (good, duplicate names, unreadable file, already-small H.264), memory pause + Share, multi-part videos,
 //   Stop keeps finished parts and Retry finishes the rest, the 10-video limit, and a hung private-storage write.
 //
@@ -32,7 +32,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(p).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const base = `http://localhost:${server.address().port}/${process.env.QUEUE_DIR || 'queue-next'}/`;
+const base = `http://localhost:${server.address().port}/${process.env.QUEUE_DIR || ''}${process.env.QUEUE_DIR ? '/' : ''}`;
 
 // ---------------------------------------------------------------- fixtures
 function ffmpeg(...a) {
@@ -394,49 +394,25 @@ await scenario('Share: if the phone refuses the stored file, one more tap shares
   assert.equal((await btn.textContent()).trim(), 'Shared ✓', 'the button says Shared after sharing');
 });
 
-const rootBase = base.replace(/queue-next\/$/, '');
-await scenario('every page has the same footer, linking to the other page', async (page) => {
-  await open(page);
-  assert.equal((await page.textContent('#foot')).trim(), 'Single video · Several videos · v2.3.0');
-  assert.deepEqual(await page.$$eval('#foot a', (a) => a.map((x) => x.getAttribute('href'))), ['../']);
-  await page.goto(rootBase);
-  assert.equal((await page.textContent('#foot')).trim(), 'Single video · Several videos · v2.3.0');
-  assert.deepEqual(await page.$$eval('#foot a', (a) => a.map((x) => x.getAttribute('href'))), ['./queue-next/']);
-});
-
-await scenario('root page = the same page for one video: same look, same flow, one file at a time', async (page) => {
-  await page.goto(rootBase + '?aim=1500000');
-  assert.equal(await page.getAttribute('#file', 'multiple'), null, 'one video at a time');
-  assert.equal(await page.textContent('#filesBtn'), 'Choose a video');
-  assert.match(await page.textContent('#pickTitle'), /Shrink a video for Discord/);
-  assert.equal(await page.title(), 'Shrink a video for Discord');
+await scenario('main page: one video works the same way (parts held back, then Save all), footer shows the version', async (page) => {
+  await open(page, '?aim=1500000');
+  assert.equal((await page.textContent('main > p:last-of-type')).trim(), 'v2.3.0');
   await pick(page, [f('multi.webm')]);
   await page.waitForSelector('.partrow', { state: 'attached', timeout: 180000 });
-  assert.equal(await page.locator('.partrow').first().isVisible(), false, 'parts are held back until the video is done');
+  assert.equal(await page.locator('.partrow').first().isVisible(), false);
   await waitIdle(page);
-  assert.equal(await page.locator('.partrow').first().isVisible(), true);
   assert.match(await title(page), /^Done$/);
   const saved = [];
   page.on('download', (d) => saved.push(d.suggestedFilename()));
   await page.click('#saveAllBtn');
   await page.waitForTimeout(500 * 5 + 1500);
-  assert.ok(saved.length >= 3 && saved.every((n, i) => /^multi-compressed-part\d+\.mp4$/.test(n)), saved.join(','));
-  assert.equal(await page.textContent('#againBtn'), 'Choose another video');
+  assert.ok(saved.length >= 3 && saved.every((n) => /^multi-compressed-part\d+\.mp4$/.test(n)), saved.join(','));
 });
 
-await scenario('root page: a video already under 20 MB is passed through, a bad file says why and offers Try again', async (page) => {
-  await page.goto(rootBase);
-  await pick(page, [f('pass.mp4')]);
-  await waitIdle(page, 60000);
-  assert.deepEqual((await cards(page)).map((x) => x.state), ['done']);
-  await page.click('#againBtn');
-  await page.click('#againBtn').catch(() => {});
-  await page.goto(rootBase);
-  await pick(page, [f('bad.mp4')]);
-  await waitIdle(page, 60000);
-  const c = await cards(page);
-  assert.equal(c[0].state, 'failed');
-  assert.ok(c[0].err.length > 10);
+await scenario('old addresses still work: /queue-next/ sends you to the main page', async (page) => {
+  await page.goto(base + 'queue-next/');
+  await page.waitForURL((u) => !u.pathname.includes('queue-next'), { timeout: 5000 });
+  assert.ok(await page.isVisible('#filesBtn'));
 });
 
 await browser.close();
