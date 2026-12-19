@@ -100,7 +100,9 @@ const VIDEO_CODECS = ['avc', 'vp9']; // H.264 plays everywhere in Discord; VP9 o
 // Test-only knobs in the address (?maxheld=2&aim=2000000); ignored values fall back to the real limits.
 const params = new URLSearchParams(location.search);
 const MAX_HELD = Math.min(8, Math.max(2, Number(params.get('maxheld')) || Q.MAX_HELD));
-const AIM_BYTES = Math.min(P.AIM_BYTES, Math.max(500_000, Number(params.get('aim')) || P.AIM_BYTES));
+// Discord's limit is 20 MB (20,000,000 bytes): aim for 19.0 MB, and redo anything that still comes out over 19.9 MB.
+const DISCORD_AIM = 19_000_000, DISCORD_MAX = 19_900_000;
+const AIM_BYTES = Math.min(DISCORD_AIM, Math.max(500_000, Number(params.get('aim')) || DISCORD_AIM));
 
 // One page, two modes: "several" (queue-next/) and "single" (the root page, made from this file by tools/make-single.mjs).
 const SINGLE = document.body.dataset.mode === 'single';
@@ -562,7 +564,7 @@ async function encodePart(ctx, range, depth = 0) {
   let bps = ctx.plan.videoBps;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const buf = await encodeRetry(ctx, range, bps);
-    if (buf.byteLength <= P.HARD_MAX_BYTES) { await addPart(ctx, buf, range); return; }
+    if (buf.byteLength <= DISCORD_MAX) { await addPart(ctx, buf, range); return; }
     note(`part came out ${(buf.byteLength / 1e6).toFixed(1)} MB, too big; asking for less`);
     bps = P.retryBitrate(bps, AIM_BYTES, buf.byteLength);
   }
@@ -590,7 +592,7 @@ async function processItem(item, pos, total) {
     note(`${info.width}x${info.height}, ${info.duration.toFixed(0)}s, ${Math.round(info.fps)} fps, ${info.codec}, audio ${info.audio ? info.audio.codec : 'none'}, decodable ${info.canDecode}`);
 
     const isMp4 = /\.(mp4|m4v)$/i.test(item.name) || item.file.type === 'video/mp4';
-    if (item.size <= P.HARD_MAX_BYTES && isMp4 && info.codec === 'avc') {
+    if (item.size <= DISCORD_MAX && isMp4 && info.codec === 'avc') {
       // Already under 20 MB and plain H.264 in an MP4: nothing to do but hand it over (kept in memory, so sharing can't fail later).
       await ensureRoom(ctx);
       await checkSpace();
@@ -602,8 +604,7 @@ async function processItem(item, pos, total) {
       item.parts.push(p); item.note = 'Already under 20 MB, so it is left as it is.';
     } else {
       if (!info.canDecode) throw new Friendly('codec');
-      const plan = ctx.plan = P.makePlan({ duration: info.duration, width: info.width, height: info.height, fps: info.fps, audioBps: info.audio ? P.AUDIO_BPS : 0, aimBytes: AIM_BYTES });
-      plan.videoBps = P.capBitrate(plan.videoBps, plan.width, plan.height, plan.fps);
+      const plan = ctx.plan = P.makePlan({ duration: info.duration, width: info.width, height: info.height, fps: info.fps, audioBps: info.audio ? P.AUDIO_BPS : 0, aimBytes: AIM_BYTES, maxShortSide: 1080 });
       if (plan.parts > Q.MAX_PARTS_PER_VIDEO) throw new Friendly('toolong', { parts: plan.parts, minutes: Math.round(info.duration / 60) });
       ctx.totalParts = item.plannedParts = plan.parts;
       item.planText = plan.parts === 1 ? `${plan.shortSide}p` : `${plan.parts} parts, ${plan.shortSide}p`;

@@ -5,6 +5,7 @@ export const LIMIT_BYTES = 20 * 1000 * 1000; // Discord's free limit: 20 MB
 export const HARD_MAX_BYTES = 19_500_000; // anything bigger than this is redone smaller
 export const AIM_BYTES = 17_800_000; // what we ask the encoder for; leaves room for overshoot and MP4 overhead
 export const MIN_BPP = 0.07; // bits per pixel per frame below which a picture starts to look mushy
+export const MIN_BPP_HD = 0.11; // above 720p a picture must be this well fed, otherwise 720p with more bits looks better
 export const MIN_SHORT_SIDE = 480; // never go softer than this: split into more parts instead
 export const FLOOR_SHORT_SIDE = 360; // only used when a video would need an absurd number of parts
 export const MAX_SHORT_SIDE = 720; // Discord shows videos small; 720p is plenty
@@ -43,11 +44,11 @@ export function videoBitrate(seconds, bytes, audioBps) {
  * Picks the number of parts and the picture size.
  * Fewest parts that still keep the picture at least MIN_SHORT_SIDE (or the source's own size, if smaller) and a healthy bitrate.
  */
-export function makePlan({ duration, width, height, fps, audioBps = AUDIO_BPS, aimBytes = AIM_BYTES }) {
+export function makePlan({ duration, width, height, fps, audioBps = AUDIO_BPS, aimBytes = AIM_BYTES, maxShortSide = MAX_SHORT_SIDE }) {
   const outFps = Math.min(MAX_FPS, fps > 1 ? fps : 30);
   const srcShort = Math.min(width, height);
-  const top = Math.min(MAX_SHORT_SIDE, srcShort);
-  const ladder = (floor) => [top, 540, 480, 360].filter((s, i) => i === 0 || (s < top && s >= Math.min(floor, top)));
+  const top = Math.min(maxShortSide, srcShort);
+  const ladder = (floor) => [top, 720, 540, 480, 360].filter((s, i) => i === 0 || (s < top && s >= Math.min(floor, top)));
   for (const floor of [MIN_SHORT_SIDE, FLOOR_SHORT_SIDE]) {
     for (let parts = 1; parts <= MAX_PARTS; parts++) {
       const partSeconds = duration / parts;
@@ -55,7 +56,7 @@ export function makePlan({ duration, width, height, fps, audioBps = AUDIO_BPS, a
       if (vbps <= 0) continue;
       for (const side of ladder(floor)) {
         const { width: w, height: h } = sizeFor(width, height, side);
-        if (vbps / (w * h * outFps) >= MIN_BPP) {
+        if (vbps / (w * h * outFps) >= (side > MAX_SHORT_SIDE ? MIN_BPP_HD : MIN_BPP)) {
           return { parts, partSeconds, width: w, height: h, fps: outFps, videoBps: vbps, audioBps, shortSide: Math.min(w, h) };
         }
       }

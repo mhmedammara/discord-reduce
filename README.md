@@ -10,6 +10,8 @@ The root page (one video) and `/queue-next/` (up to 10 videos) are **the same pa
 
 The previous single-video page is kept on the branch `v1`.
 
+Size target: results aim for **19.0 MB** and anything over **19.9 MB** is redone smaller, so every file stays under Discord's 20 MB (20,000,000 bytes) while using nearly all of it. Short clips keep up to 1080p when the bitrate is high enough for it to look good; otherwise 720p, then lower, or more parts.
+
 ## Several videos at once: `/queue-next/` (and the older `/queue/`)
 
 `/queue/` is the version that has been tried on a real phone and is left untouched. `/queue-next/` adds: results kept on disk and shown only when everything is done, Save all, `-compressed` file names, a free-space check. The tables below describe `/queue-next/` (the old one shows results one by one and pauses at 4 unsaved parts).

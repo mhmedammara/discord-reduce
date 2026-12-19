@@ -29,3 +29,14 @@ test('ranges cover everything', () => {
   assert.equal(r[0].start, 0); assert.equal(r[2].end, 100); assert.equal(r[0].end, r[1].start);
 });
 test('retry bitrate shrinks when too big', () => assert.ok(P.retryBitrate(1e6, 17.8e6, 21e6) < 1e6));
+
+test('short clips can keep 1080p when it is well fed; the default (720p max) is unchanged', () => {
+  const clip = { duration: 17, width: 1080, height: 1920, fps: 30 };
+  const hd = P.makePlan({ ...clip, maxShortSide: 1080 });
+  assert.equal(hd.parts, 1); assert.equal(hd.shortSide, 1080);
+  assert.ok(hd.videoBps > 7_000_000, 'the spare room goes into the picture');
+  assert.equal(P.makePlan(clip).shortSide, 720, 'without the option nothing changes');
+  const longer = P.makePlan({ duration: 60, width: 1080, height: 1920, fps: 30, maxShortSide: 1080 });
+  assert.equal(longer.shortSide, 720, 'too little bitrate for 1080p: steps down to 720p, not a mushy 1080p');
+  assert.equal(longer.parts, 1);
+});
