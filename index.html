@@ -52,6 +52,7 @@
   <h2 id="workTitle">Working…</h2>
   <div class="bar"><div id="barFill"></div></div>
   <p class="mute"><span id="pct">0%</span> · <span id="eta"></span></p>
+  <p class="mute" id="status"></p>
   <div class="card warn"><b>Keep this screen on and this page open.</b> If the phone locks or you switch apps, it can stop.</div>
   <div id="partsWork"></div>
   <div id="pause" class="card" hidden>
@@ -59,6 +60,7 @@
     <button class="primary" id="contBtn">Continue</button>
   </div>
   <button id="cancelBtn">Cancel</button>
+  <button id="logBtn">Copy log (for debugging)</button>
 </section>
 
 <section id="s-done" hidden>
@@ -115,7 +117,7 @@ function showError(e) {
   $('errTitle').textContent = MESSAGES[code][0];
   $('errMsg').textContent = MESSAGES[code][1];
   const cause = e instanceof Friendly ? e.cause || e : e;
-  $('errDetail').textContent = `${navigator.userAgent}\n\n${(cause && (cause.stack || cause.message)) || cause}`;
+  $('errDetail').textContent = `${navigator.userAgent}\n\n${(cause && (cause.stack || cause.message)) || cause}\n\n${logLines.join('\n')}`;
   show('error');
 }
 async function keepAwake() {
@@ -125,8 +127,23 @@ function releaseAwake() { try { wakeLock && wakeLock.release(); } catch {} wakeL
 document.addEventListener('visibilitychange', () => { if (!document.hidden && busy) keepAwake(); });
 window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Short timestamped log, shown on the error screen and copyable while working, so a stall can be diagnosed.
+const logLines = [];
+const t0 = performance.now();
+function note(msg) { logLines.push(`[${((performance.now() - t0) / 1000).toFixed(1)}s] ${msg}`); if (logLines.length > 200) logLines.shift(); }
+let stage = '', lastP = -1, lastMove = Date.now(), stalled = false;
+setInterval(() => {
+  if (!busy) { $('status').textContent = ''; return; }
+  const quiet = Math.floor((Date.now() - lastMove) / 1000);
+  $('status').textContent = stage + (quiet >= 5 ? ` · no change for ${quiet}s` : '');
+  if (stage === 'encoding' && current && quiet > 45 && !stalled) { // the phone's encoder has stopped answering: restart the pass
+    stalled = true; note('encoder stalled for 45s, restarting this part');
+    current.cancel().catch(() => {});
+  }
+}, 1000);
 
 function setProgress(p) {
+  if (Math.abs(p - lastP) > 0.0005) { lastP = p; lastMove = Date.now(); }
   const pct = Math.max(0, Math.min(100, Math.round(p * 100)));
   $('pct').textContent = pct + '%';
   $('barFill').style.width = pct + '%';
@@ -184,9 +201,11 @@ async function copyStream(file, w, st, onP) { // some phones only hand over long
 }
 async function makeLocalCopy(file, onP) {
   await removing;
+  stage = 'copying the video to private storage'; lastP = -1; lastMove = Date.now();
+  note(`copy start: ${(file.size / 1e6).toFixed(0)} MB, ${file.type || 'unknown type'}`);
   let handle, w;
   try { handle = await (await opfs())?.getFileHandle(COPY_NAME, { create: true }); w = await handle?.createWritable?.(); } catch {}
-  if (!w) { await timeout(file.slice(0, Math.min(file.size, 65536)).arrayBuffer(), READ_TIMEOUT); return file; }
+  if (!w) { note('no private storage, using original'); await timeout(file.slice(0, Math.min(file.size, 65536)).arrayBuffer(), READ_TIMEOUT); return file; }
   const st = { pos: 0, gain: Date.now(), short: false };
   let fails = 0;
   try {
@@ -194,12 +213,14 @@ async function makeLocalCopy(file, onP) {
       try { await (fails % 3 === 2 && file.stream ? copyStream : copySlices)(file, w, st, onP); }
       catch (e) {
         if (e instanceof Cancelled || (e && e.name === 'QuotaExceededError')) throw e;
-        fails++;
+        fails++; note(`copy read failed at ${(st.pos / 1e6).toFixed(0)} MB (${e && e.name}: ${e && e.message})`);
         if (Date.now() - st.gain > STALL_LIMIT) throw e;
         await sleep(Math.min(1000 * fails, 5000));
       }
     }
+    note('copy written, closing');
     await w.close();
+    note('copy done');
     const local = await handle.getFile();
     if (!local.size && file.size) throw new DOMException('the copy came out empty', 'NotReadableError');
     return local;
@@ -257,7 +278,9 @@ function ensureAac() {
 }
 
 /** One pass over one time range. Keeps just the finished (<= ~20 MB) file in memory. */
-async function encodeOnce(range, videoBps, onProgress, software) {
+async function encodeOnce(range, videoBps, onProgress, mode) {
+  stalled = false; stage = 'encoding'; lastMove = Date.now(); lastP = -1;
+  note(`pass: ${P.formatDuration(range.start)}-${P.formatDuration(range.end)} at ${Math.round(videoBps / 1000)} kbps, mode ${mode}`);
   const codec = await MB.getFirstEncodableVideoCodec(VIDEO_CODECS, { width: plan.width, height: plan.height, bitrate: videoBps });
   if (!codec) throw new Friendly('cantEncode');
   let audio; // undefined = copy the sound untouched
@@ -267,9 +290,9 @@ async function encodeOnce(range, videoBps, onProgress, software) {
     await ensureAac();
     audio = { codec: 'aac', numberOfChannels: Math.min(2, a.channels || 2), quality: new Quality({ bitrate: P.AUDIO_BPS }) };
   }
-  const video = { codec, width: plan.width, height: plan.height, fit: 'fill', quality: new Quality({ bitrate: videoBps, bitrateMode: 'constant' }) };
+  const video = { codec, width: plan.width, height: plan.height, fit: 'fill', quality: new Quality({ bitrate: videoBps, bitrateMode: mode === 'hw-variable' ? 'variable' : 'constant' }) };
   if (info.fps > plan.fps + 1) video.frameRate = plan.fps;
-  if (software) video.hardwareAcceleration = 'prefer-software';
+  if (mode === 'software') video.hardwareAcceleration = 'prefer-software';
   const whole = range.start <= 0.05 && range.end >= info.duration - 0.05;
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
   const conv = await Conversion.init({ input: info.input, output, video, audio, trim: whole ? undefined : range, tags: {}, showWarnings: false });
@@ -277,8 +300,13 @@ async function encodeOnce(range, videoBps, onProgress, software) {
   conv.onProgress = onProgress;
   current = conv;
   try { await conv.execute(); }
-  catch (e) { if (cancelled || e instanceof ConversionCanceledError) throw new Cancelled(); throw e; }
+  catch (e) {
+    if (stalled) throw new Error('encoder stalled (no progress for 45 s)');
+    if (cancelled || e instanceof ConversionCanceledError) throw new Cancelled();
+    throw e;
+  }
   finally { current = null; }
+  note(`pass done: ${(output.target.buffer.byteLength / 1e6).toFixed(1)} MB`);
   return output.target.buffer;
 }
 
@@ -286,10 +314,10 @@ async function encodeOnce(range, videoBps, onProgress, software) {
 async function encodeRetry(range, bps, onProgress) {
   let last;
   for (let i = 0; i < 3; i++) {
-    try { return await encodeOnce(range, bps, onProgress, i === 2); }
+    try { return await encodeOnce(range, bps, onProgress, ['hw', 'hw-variable', 'software'][i]); }
     catch (e) {
       if (e instanceof Cancelled || e instanceof Friendly) throw e;
-      last = e; console.warn('pass failed', e);
+      last = e; console.warn('pass failed', e); note(`pass ${i + 1} failed: ${e && e.message}`);
       await sleep(1500);
       if (cancelled) throw new Cancelled();
     }
@@ -445,7 +473,9 @@ $('file').addEventListener('change', async () => {
     show('work');
     keepAwake();
     const local = await makeLocalCopy(file, setProgress);
+    stage = 'reading the video'; lastMove = Date.now(); note('analyzing');
     info = await analyze(local);
+    note(`analyzed: ${info.width}x${info.height} ${info.duration.toFixed(0)}s ${Math.round(info.fps)}fps ${info.codec}, audio ${info.audio ? info.audio.codec : 'none'}`);
     info.name = file.name;
     const bigEnough = file.size > P.HARD_MAX_BYTES || !['avc', 'h264'].includes(info.codec);
     if (!bigEnough) {
@@ -477,6 +507,9 @@ cleanStale();
 $('cancelBtn').onclick = async () => { cancelled = true; if (pauseResolve) pauseResolve(); if (current) await current.cancel(); };
 $('contBtn').onclick = () => { if (pauseResolve) pauseResolve(); };
 $('againBtn').onclick = () => { reset(); show('pick'); };
+$('logBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText(navigator.userAgent + '\n' + logLines.join('\n')); $('logBtn').textContent = 'Copied'; } catch { $('logBtn').textContent = 'Could not copy'; }
+};
 $('errBack').onclick = () => { reset(); show('pick'); };
 $('errCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('errDetail').textContent); $('errCopy').textContent = 'Copied'; } catch { $('errCopy').textContent = 'Select the text above and copy it'; }
