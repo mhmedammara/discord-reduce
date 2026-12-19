@@ -1,1 +1,1 @@
-var DR_VERSION = '2.0.3';
+var DR_VERSION = '2.0.4';

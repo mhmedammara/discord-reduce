@@ -61,6 +61,7 @@
     <p><b>Save these parts first.</b> Phones have limited memory, so I'm waiting until the parts below are saved or shared.</p>
     <button class="primary" id="contBtn">Continue</button>
   </div>
+  <button id="skipBtn" class="primary" hidden>Skip copying, use the original</button>
   <button id="cancelBtn">Cancel</button>
   <button id="logBtn">Copy log (for debugging)</button>
 </section>
@@ -81,7 +82,7 @@
   <button class="primary" id="errBack">Start over</button>
 </section>
 
-<p class="mute" style="text-align:center;margin-top:24px">v2.0.3</p>
+<p class="mute" style="text-align:center;margin-top:24px">v2.0.4</p>
 </main>
 
 <script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
@@ -143,6 +144,8 @@ setInterval(() => {
   if (!busy) { $('status').textContent = ''; return; }
   const quiet = Math.floor((Date.now() - lastMove) / 1000);
   $('status').textContent = stage + (quiet >= 5 ? ` · no change for ${quiet}s` : '');
+  $('skipBtn').hidden = !(stage.startsWith('copying') && quiet >= 8 && skipCopy);
+  if (stage.startsWith('copying') && quiet >= 25 && skipCopy) { note('copy stalled for 25s'); skipCopy(); }
   if (stage === 'encoding' && current && quiet > 45 && !stalled) { // the phone's encoder has stopped answering: restart the pass
     stalled = true; note('encoder stalled for 45s, restarting this part');
     current.cancel().catch(() => {});
@@ -162,11 +165,11 @@ function setProgress(p) {
 // in order, with retries and resuming, into the page's private storage, and everything after that reads the copy.
 // Where private storage isn't available (older iPhones) or is full, the original is used.
 const COPY_PREFIX = 'picked-video-';
-const COPY_NAME = `${COPY_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+let COPY_NAME = '';
+let copyAbandoned = false, skipCopy = null;
 const CHUNK = 4 * 1024 * 1024, READ_TIMEOUT = 20000, STALL_LIMIT = 90000;
 const opfs = async () => { try { return await navigator.storage.getDirectory(); } catch { return null; } };
-let removing = Promise.resolve(); // never write a new copy while the old one is still being deleted
-const removeCopy = () => (removing = removing.then(async () => { try { await (await opfs())?.removeEntry(COPY_NAME); } catch {} }));
+const removeCopy = async () => { const n = COPY_NAME; COPY_NAME = ''; if (n) try { await (await opfs())?.removeEntry(n); } catch {} };
 async function cleanStale() { // copies of closed tabs; only ones old enough that no tab can still be using them
   try {
     const dir = await opfs();
@@ -184,9 +187,10 @@ function timeout(promise, ms) {
 async function copySlices(file, w, st, onP) {
   while (st.pos < file.size) {
     if (cancelled) throw new Cancelled();
+    if (copyAbandoned) throw new Error('copy abandoned');
     const end = Math.min(file.size, st.pos + CHUNK);
     const buf = await timeout(file.slice(st.pos, end).arrayBuffer(), READ_TIMEOUT);
-    await w.write(buf);
+    await timeout(w.write(buf), 30000); // a hung write to private storage must not freeze everything
     st.pos = end; st.gain = Date.now(); onP(st.pos / file.size);
   }
 }
@@ -200,14 +204,17 @@ async function copyStream(file, w, st, onP) { // some phones only hand over long
       if (done) break;
       const start = seen; seen += value.byteLength;
       if (seen <= st.pos) continue; // catching up to where reading stopped
-      await w.write(start >= st.pos ? value : value.subarray(st.pos - start));
+      if (copyAbandoned) throw new Error('copy abandoned');
+      await timeout(w.write(start >= st.pos ? value : value.subarray(st.pos - start)), 30000);
       st.pos = seen; st.gain = Date.now(); onP(Math.min(1, st.pos / file.size));
     }
   } finally { reader.cancel().catch(() => {}); }
   if (st.pos < file.size) st.short = true; // video is shorter than the phone reported
 }
 async function makeLocalCopy(file, onP) {
-  await removing;
+  removeCopy(); // an earlier copy, if any
+  COPY_NAME = `${COPY_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  copyAbandoned = false;
   stage = 'copying the video to private storage'; lastP = -1; lastMove = Date.now();
   note(`copy start: ${(file.size / 1e6).toFixed(0)} MB, ${file.type || 'unknown type'}`);
   let handle, w;
@@ -219,24 +226,36 @@ async function makeLocalCopy(file, onP) {
     while (st.pos < file.size && !st.short) {
       try { await (fails % 3 === 2 && file.stream ? copyStream : copySlices)(file, w, st, onP); }
       catch (e) {
-        if (e instanceof Cancelled || (e && e.name === 'QuotaExceededError')) throw e;
+        if (e instanceof Cancelled || copyAbandoned || (e && e.name === 'QuotaExceededError')) throw e;
         fails++; note(`copy read failed at ${(st.pos / 1e6).toFixed(0)} MB (${e && e.name}: ${e && e.message})`);
         if (Date.now() - st.gain > STALL_LIMIT) throw e;
         await sleep(Math.min(1000 * fails, 5000));
       }
     }
     note('copy written, closing');
-    await w.close();
+    await timeout(w.close(), 30000);
     note('copy done');
     const local = await handle.getFile();
     if (!local.size && file.size) throw new DOMException('the copy came out empty', 'NotReadableError');
     return local;
   } catch (e) {
-    await w.abort?.().catch(() => {});
-    await removeCopy();
-    if (e && e.name === 'QuotaExceededError') return file; // not enough space for a copy: read the original
+    Promise.resolve(w.abort?.()).catch(() => {});
+    removeCopy();
+    if (e instanceof Cancelled) throw e;
     throw e;
   }
+}
+
+/** Copies the file, but never gets stuck on it: any failure, a stall, or the Skip button falls back to the original file. */
+async function prepareFile(file, onP) {
+  const skip = new Promise((r) => (skipCopy = r));
+  const copy = makeLocalCopy(file, onP).catch((e) => {
+    if (e instanceof Cancelled) throw e;
+    note(`copy failed (${e && e.name}: ${e && e.message}); using the original file`);
+    return file;
+  });
+  try { return await Promise.race([copy, skip.then(() => { copyAbandoned = true; note('copy skipped; using the original file'); removeCopy(); return file; })]); }
+  finally { skipCopy = null; }
 }
 
 // ------------------------------------------------------------ reading the video
@@ -480,7 +499,7 @@ $('file').addEventListener('change', async () => {
     $('partsWork').replaceChildren(); $('pause').hidden = true; $('eta').textContent = ''; setProgress(0);
     show('work');
     keepAwake();
-    const local = await makeLocalCopy(file, setProgress);
+    const local = await prepareFile(file, setProgress);
     stage = 'reading the video'; lastMove = Date.now(); note('analyzing');
     info = await analyze(local);
     note(`analyzed: ${info.width}x${info.height} ${info.duration.toFixed(0)}s ${Math.round(info.fps)}fps ${info.codec}, audio ${info.audio ? info.audio.codec : 'none'}`);
@@ -513,6 +532,7 @@ $('planBack').onclick = () => { reset(); show('pick'); };
 window.addEventListener('pagehide', () => { if (!busy) removeCopy(); });
 cleanStale();
 $('cancelBtn').onclick = async () => { cancelled = true; if (pauseResolve) pauseResolve(); if (current) await current.cancel(); };
+$('skipBtn').onclick = () => { if (skipCopy) skipCopy(); };
 $('contBtn').onclick = () => { if (pauseResolve) pauseResolve(); };
 $('againBtn').onclick = () => { reset(); show('pick'); };
 $('logBtn').onclick = async () => {
@@ -529,6 +549,13 @@ $('errCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('errDetail').textContent); $('errCopy').textContent = 'Copied'; } catch { $('errCopy').textContent = 'Select the text above and copy it'; }
 };
 
+if (/android/i.test(navigator.userAgent)) { // the file manager reads reliably; the gallery picker often doesn't
+  const l = document.querySelector('label[for=file]');
+  l.classList.remove('primary'); l.textContent = 'Choose from gallery (may fail)';
+  $('filesBtn').classList.add('primary'); $('filesBtn').textContent = 'Choose a video';
+  l.parentNode.insertBefore($('filesBtn'), l);
+  const note = document.querySelector('#s-pick p.mute:last-of-type'); if (note) note.hidden = true;
+}
 if (!('VideoEncoder' in window) || !('VideoDecoder' in window) || !window.isSecureContext) {
   $('support').hidden = false;
   $('support').textContent = "This browser can't shrink videos. Use Safari on iPhone (iOS 16.4+) or Chrome on Android, over https.";
