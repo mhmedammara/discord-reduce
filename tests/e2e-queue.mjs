@@ -309,7 +309,7 @@ await scenario('"Choose more videos" asks before discarding unsaved parts, then 
   assert.deepEqual(c.map((x) => `${x.name}:${x.state}`), ['t1.webm:done']);
 });
 
-await scenario('results appear only when everything is done; Share all sends every file, named "-compressed"', async (page) => {
+await scenario('results appear only when everything is done; files are named "-compressed" and cleaned up', async (page) => {
   await mockShare(page);
   await open(page, '?aim=1500000');
   await pick(page, [f('multi.webm'), f('c.webm')]);
@@ -326,13 +326,9 @@ await scenario('results appear only when everything is done; Share all sends eve
   assert.ok(total >= 3);
   assert.equal((await opfsNames(page)).filter((n) => n.startsWith('result-')).length, total, 'one file on disk per part');
   assert.match(await page.textContent('#allTitle'), new RegExp(`^${total} files ready`));
-  await page.click('#shareBtns button');
-  const shared = await page.evaluate(() => window.__shared);
-  assert.equal(shared.length, 1);
-  assert.equal(shared[0].length, total);
-  assert.ok(shared[0].every((x) => /-compressed(-part\d+)?\.mp4:[1-9]\d+$/.test(x)), shared[0].join(', '));
-  assert.ok(shared[0][0].startsWith('multi-compressed-part1.mp4'));
-  assert.equal((await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length)), total, 'all marked as shared');
+  await page.click('#saveAllBtn');
+  await page.waitForTimeout(500 * total + 1500);
+  assert.equal(await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length), total, 'all marked as saved');
   // Choose more: results leave the disk.
   await page.click('#againBtn'); // armed? everything saved, so goes straight to the chooser
   await page.waitForTimeout(800);
@@ -377,7 +373,7 @@ await scenario('files left by closed tabs are removed, files of open tabs are no
   assert.deepEqual(names.filter((n) => /tdead1|tlive1|picked-video-\d/.test(n)).map((n) => n.replace(/-\d{10,}.*/, '')), ['result-tlive1']);
 });
 
-await scenario('Share all: if the phone refuses the stored files, one more tap shares in-memory copies', async (page) => {
+await scenario('Share: if the phone refuses the stored file, one more tap shares an in-memory copy', async (page) => {
   await page.addInitScript(() => {
     navigator.canShare = () => true; let n = 0;
     navigator.share = async (d) => {
@@ -387,14 +383,14 @@ await scenario('Share all: if the phone refuses the stored files, one more tap s
     };
   });
   await open(page, '?aim=1500000'); await pick(page, [f('multi.webm'), f('c.webm')]); await waitIdle(page);
-  const btn = page.locator('#shareBtns button');
+  const btn = page.locator('.partrow button').first();
   await btn.click();
-  await page.waitForFunction(() => /Tap again/.test(document.querySelector('#shareBtns button').textContent), null, { timeout: 15000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.partrow button')].some((b) => /Tap again/.test(b.textContent)), null, { timeout: 15000 });
   assert.equal(await page.evaluate(() => window.__shared), undefined, 'nothing shared yet');
   await btn.click();
   const sh = await page.evaluate(() => window.__shared);
-  assert.ok(sh && sh[0].length >= 3 && sh[0].every((x) => /-compressed.*\.mp4:[1-9]\d+$/.test(x)), JSON.stringify(sh));
-  assert.equal(await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length), sh[0].length);
+  assert.ok(sh && sh.length === 1 && sh[0].length === 1 && /-compressed-part1\.mp4:[1-9]\d+$/.test(sh[0][0]), JSON.stringify(sh));
+  assert.equal(await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length), 1);
 });
 
 await browser.close();

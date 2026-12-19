@@ -86,14 +86,10 @@ test('resultName always says compressed, parts are numbered', () => {
   assert.equal(Q.resultName('clip', 1, false), 'clip-compressed.mp4');
   assert.equal(Q.resultName('clip', 2, true), 'clip-compressed-part2.mp4');
 });
-test('groupsOf splits into Discord-sized batches', () => {
-  assert.deepEqual(Q.groupsOf([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
-  assert.equal(Q.groupsOf(Array.from({ length: 23 })).length, 3);
-  assert.deepEqual(Q.groupsOf([]), []);
-});
 test('hasRoom needs the safety margin, unknown space is fine', () => {
   assert.equal(Q.hasRoom(1e9, 1e9 - 10e6), false);
   assert.equal(Q.hasRoom(1e9, 1e9 - 200e6), true);
   assert.equal(Q.hasRoom(undefined, undefined), true);
   assert.ok(Q.failureMessage({ code: 'nospace' }).includes('storage'));
 });
+

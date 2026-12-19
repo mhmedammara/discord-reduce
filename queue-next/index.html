@@ -54,7 +54,7 @@
   <ol class="steps">
     <li>Pick up to 10 videos</li>
     <li>They're shrunk one after another, right here on your phone</li>
-    <li>When they're all done, share everything to Discord in one tap</li>
+    <li>When they're all done, save everything in one tap, or share each one to Discord</li>
   </ol>
   <button class="primary" id="filesBtn">Choose videos</button>
   <input id="file" type="file" accept="video/*" multiple tabindex="-1" aria-hidden="true">
@@ -74,8 +74,7 @@
   <button class="primary" id="skipBtn" hidden>Skip copying, use the original</button>
   <div class="card" id="allBox" hidden>
     <h3 id="allTitle"></h3>
-    <div id="shareBtns"></div>
-    <button id="saveAllBtn">Save all to phone</button>
+    <button class="primary" id="saveAllBtn">Save all to phone</button>
     <p class="mute small left" id="allMsg" hidden></p>
   </div>
   <div id="list"></div>
@@ -648,7 +647,7 @@ function setMode() {
   $('againBtn').classList.toggle('primary', c.retryable === 0 && files.length === 0); // one main button at a time
   buildAllBox(running ? [] : files);
   if (running) {
-    if (diskMode && !revealed && !$('qNote').textContent.startsWith('Something went wrong')) $('qNote').textContent = 'Your videos show up here when all of them are done, ready to share in one tap.';
+    if (diskMode && !revealed && !$('qNote').textContent.startsWith('Something went wrong')) $('qNote').textContent = 'Your videos show up here when all of them are done.';
   } else {
     $('qTitle').textContent = c.unfinished === 0 ? (c.total > 1 ? 'All done' : 'Done')
       : c.done === 0 ? (c.stopped ? 'Stopped' : "Couldn't finish")
@@ -656,7 +655,7 @@ function setMode() {
     if (!$('qNote').textContent.startsWith('Something went wrong')) {
       $('qNote').textContent = !files.length ? ''
         : c.unfinished ? 'The finished ones are below. The others say why they stopped.'
-        : files.length > 1 ? 'Share them all in one go, or one by one below. Parts are numbered in order.' : 'Tap Share, then pick Discord.';
+        : files.length > 1 ? 'Save them all in one tap, or share them one by one below. Parts are numbered in order.' : 'Tap Share, then pick Discord.';
     }
   }
 }
@@ -678,7 +677,7 @@ function wireShare(btn, parts, msg, label) {
     if (btn.disabled) return;
     try {
       await navigator.share({ files: copies || parts.map(fileFor) }); // nothing awaited before this line
-      msg.hidden = true; copies = null; parts.forEach(markSaved);
+      msg.hidden = true; copies = null; btn.textContent = label + ' ✓'; parts.forEach(markSaved);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       note(`share ${copies ? 'from memory ' : ''}failed (${e && e.name}: ${e && e.message})`);
@@ -695,22 +694,8 @@ function wireShare(btn, parts, msg, label) {
 }
 function buildAllBox(files) {
   $('allBox').hidden = files.length < 2;
-  $('shareBtns').replaceChildren(); $('allMsg').hidden = true;
-  if (files.length < 2) return;
-  $('allTitle').textContent = `${files.length} files ready`;
-  const groups = Q.groupsOf(files);
-  if (CAN_SHARE) {
-    groups.forEach((g, gi) => {
-      const fs = g.map(fileFor);
-      let ok = false; try { ok = navigator.canShare({ files: fs }); } catch {}
-      if (!ok) return;
-      const b = document.createElement('button'); b.className = 'primary';
-      const first = gi * Q.MAX_VIDEOS + 1;
-      b.textContent = groups.length === 1 ? `Share all ${g.length} to Discord` : `Share files ${first}–${first + g.length - 1} to Discord`;
-      wireShare(b, g, $('allMsg'), b.textContent);
-      $('shareBtns').append(b);
-    });
-  }
+  $('allMsg').hidden = true;
+  if (files.length >= 2) $('allTitle').textContent = `${files.length} files ready`;
 }
 $('saveAllBtn').onclick = async () => {
   const files = allParts().filter((p) => p.blob);

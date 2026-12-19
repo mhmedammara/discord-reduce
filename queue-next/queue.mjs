@@ -56,13 +56,6 @@ export function resultName(base, n, multi) {
   return multi ? `${base}-compressed-part${n}.mp4` : `${base}-compressed.mp4`;
 }
 
-/** Discord takes 10 files per message: groups of at most `size` for the "share all" buttons. */
-export function groupsOf(list, size = MAX_VIDEOS) {
-  const out = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
-}
-
 /** Is there room for another part? Unknown free space counts as room. */
 export function hasRoom(quota, usage) {
   if (!(quota > 0) || typeof usage !== 'number') return true;
