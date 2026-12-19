@@ -665,6 +665,20 @@ function setMode() {
 const CAN_SHARE = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] })); } catch { return false; } })();
 
 /** "Share all" / "Save all", only once nothing is running any more: sharing early would mean leaving before the rest is done. */
+/** Some phones refuse files that live in private storage; then the same files are shared from memory (a few tens of MB, only at this moment). */
+async function shareParts(parts) {
+  try { await navigator.share({ files: parts.map(fileFor) }); return; }
+  catch (e) {
+    if (e && e.name === 'AbortError') throw e;
+    note(`share failed (${e && e.name}: ${e && e.message}); retrying from memory`);
+    const total = parts.reduce((n, p) => n + p.bytes, 0);
+    if (total > 160e6) throw e;
+  }
+  const copies = [];
+  for (const p of parts) copies.push(new File([await p.blob.arrayBuffer()], p.name, { type: p.type }));
+  try { await navigator.share({ files: copies }); }
+  catch (e) { if (!e || e.name !== 'AbortError') note(`share from memory failed too (${e && e.name}: ${e && e.message})`); throw e; }
+}
 function buildAllBox(files) {
   $('allBox').hidden = files.length < 2;
   $('shareBtns').replaceChildren(); $('allMsg').hidden = true;
@@ -680,8 +694,8 @@ function buildAllBox(files) {
       const first = gi * Q.MAX_VIDEOS + 1;
       b.textContent = groups.length === 1 ? `Share all ${g.length} to Discord` : `Share files ${first}–${first + g.length - 1} to Discord`;
       b.onclick = async () => {
-        try { await navigator.share({ files: fs }); $('allMsg').hidden = true; g.forEach(markSaved); }
-        catch (e) { if (!e || e.name !== 'AbortError') { $('allMsg').hidden = false; $('allMsg').textContent = "Couldn't open the share sheet. Use Save all, or the buttons below."; } }
+        try { await shareParts(g); $('allMsg').hidden = true; g.forEach(markSaved); }
+        catch (e) { if (!e || e.name !== 'AbortError') { $('allMsg').hidden = false; $('allMsg').textContent = `Couldn't open the share sheet (${e && e.name}). Use Save all, or the buttons below.`; } }
       };
       $('shareBtns').append(b);
     });
@@ -738,8 +752,8 @@ function createPartRow(p) {
     const share = document.createElement('button'); share.className = 'primary'; share.textContent = 'Share to Discord';
     share.onclick = async () => {
       if (!p.blob) return;
-      try { await navigator.share({ files: [fileFor(p)] }); msg.hidden = true; markSaved(p); }
-      catch (e) { if (!e || e.name !== 'AbortError') { msg.hidden = false; msg.textContent = "Couldn't open the share sheet. Use Save instead."; } }
+      try { await shareParts([p]); msg.hidden = true; markSaved(p); }
+      catch (e) { if (!e || e.name !== 'AbortError') { msg.hidden = false; msg.textContent = `Couldn't open the share sheet (${e && e.name}). Use Save instead.`; } }
     };
     btns.append(share);
   }
