@@ -665,19 +665,33 @@ function setMode() {
 const CAN_SHARE = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] })); } catch { return false; } })();
 
 /** "Share all" / "Save all", only once nothing is running any more: sharing early would mean leaving before the rest is done. */
-/** Some phones refuse files that live in private storage; then the same files are shared from memory (a few tens of MB, only at this moment). */
-async function shareParts(parts) {
-  try { await navigator.share({ files: parts.map(fileFor) }); return; }
-  catch (e) {
-    if (e && e.name === 'AbortError') throw e;
-    note(`share failed (${e && e.name}: ${e && e.message}); retrying from memory`);
-    const total = parts.reduce((n, p) => n + p.bytes, 0);
-    if (total > 160e6) throw e;
-  }
-  const copies = [];
-  for (const p of parts) copies.push(new File([await p.blob.arrayBuffer()], p.name, { type: p.type }));
-  try { await navigator.share({ files: copies }); }
-  catch (e) { if (!e || e.name !== 'AbortError') note(`share from memory failed too (${e && e.name}: ${e && e.message})`); throw e; }
+/**
+ * Share button behaviour. A share must start inside the tap itself, so the first tap shares the stored files directly.
+ * If the phone refuses (it may not like files from private storage), the files are loaded into memory and the button
+ * asks for one more tap, which then shares the in-memory copies. Browsers refuse a share that starts after waiting.
+ */
+function wireShare(btn, parts, msg, label) {
+  let copies = null;
+  const total = parts.reduce((n, p) => n + p.bytes, 0);
+  const fail = (e, hint) => { msg.hidden = false; msg.textContent = `Couldn't open the share sheet (${e && e.name}). ${hint}`; };
+  btn.onclick = async () => {
+    if (btn.disabled) return;
+    try {
+      await navigator.share({ files: copies || parts.map(fileFor) }); // nothing awaited before this line
+      msg.hidden = true; copies = null; parts.forEach(markSaved);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      note(`share ${copies ? 'from memory ' : ''}failed (${e && e.name}: ${e && e.message})`);
+      if (copies || total > 160e6) { copies = null; return fail(e, 'Use Save instead.'); }
+      btn.disabled = true; btn.textContent = 'Getting ready…';
+      try {
+        copies = [];
+        for (const p of parts) copies.push(new File([await p.blob.arrayBuffer()], p.name, { type: p.type }));
+        btn.textContent = 'Tap again to share'; msg.hidden = false; msg.textContent = 'The phone needs one more tap.';
+      } catch (e2) { copies = null; btn.textContent = label; fail(e2, 'Use Save instead.'); }
+      finally { btn.disabled = false; }
+    }
+  };
 }
 function buildAllBox(files) {
   $('allBox').hidden = files.length < 2;
@@ -693,10 +707,7 @@ function buildAllBox(files) {
       const b = document.createElement('button'); b.className = 'primary';
       const first = gi * Q.MAX_VIDEOS + 1;
       b.textContent = groups.length === 1 ? `Share all ${g.length} to Discord` : `Share files ${first}–${first + g.length - 1} to Discord`;
-      b.onclick = async () => {
-        try { await shareParts(g); $('allMsg').hidden = true; g.forEach(markSaved); }
-        catch (e) { if (!e || e.name !== 'AbortError') { $('allMsg').hidden = false; $('allMsg').textContent = `Couldn't open the share sheet (${e && e.name}). Use Save all, or the buttons below.`; } }
-      };
+      wireShare(b, g, $('allMsg'), b.textContent);
       $('shareBtns').append(b);
     });
   }
@@ -750,11 +761,7 @@ function createPartRow(p) {
   const msg = document.createElement('div'); msg.className = 'mute small left'; msg.hidden = true;
   if (CAN_SHARE) {
     const share = document.createElement('button'); share.className = 'primary'; share.textContent = 'Share to Discord';
-    share.onclick = async () => {
-      if (!p.blob) return;
-      try { await shareParts([p]); msg.hidden = true; markSaved(p); }
-      catch (e) { if (!e || e.name !== 'AbortError') { msg.hidden = false; msg.textContent = `Couldn't open the share sheet (${e && e.name}). Use Save instead.`; } }
-    };
+    wireShare(share, [p], msg, 'Share to Discord');
     btns.append(share);
   }
   const save = document.createElement('button'); save.textContent = 'Save to phone';

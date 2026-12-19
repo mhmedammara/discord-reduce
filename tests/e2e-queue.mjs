@@ -377,6 +377,26 @@ await scenario('files left by closed tabs are removed, files of open tabs are no
   assert.deepEqual(names.filter((n) => /tdead1|tlive1|picked-video-\d/.test(n)).map((n) => n.replace(/-\d{10,}.*/, '')), ['result-tlive1']);
 });
 
+await scenario('Share all: if the phone refuses the stored files, one more tap shares in-memory copies', async (page) => {
+  await page.addInitScript(() => {
+    navigator.canShare = () => true; let n = 0;
+    navigator.share = async (d) => {
+      if (n++ === 0) throw new DOMException('no', 'NotAllowedError'); // the phone refuses the first try
+      if (d.files.some((x) => !x.name)) throw new DOMException('bad', 'TypeError');
+      (window.__shared ||= []).push(d.files.map((x) => x.name + ':' + x.size));
+    };
+  });
+  await open(page, '?aim=1500000'); await pick(page, [f('multi.webm'), f('c.webm')]); await waitIdle(page);
+  const btn = page.locator('#shareBtns button');
+  await btn.click();
+  await page.waitForFunction(() => /Tap again/.test(document.querySelector('#shareBtns button').textContent), null, { timeout: 15000 });
+  assert.equal(await page.evaluate(() => window.__shared), undefined, 'nothing shared yet');
+  await btn.click();
+  const sh = await page.evaluate(() => window.__shared);
+  assert.ok(sh && sh[0].length >= 3 && sh[0].every((x) => /-compressed.*\.mp4:[1-9]\d+$/.test(x)), JSON.stringify(sh));
+  assert.equal(await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length), sh[0].length);
+});
+
 await browser.close();
 server.close();
 console.log('\n' + results.join('\n'));
