@@ -1,251 +1,405 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Shrink video for Discord</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Make any video small enough to send on Discord for free. Runs on your phone.">
-<meta name="theme-color" content="#1e1f22">
-<meta name="color-scheme" content="dark light">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://discord.com https://ptb.discord.com https://canary.discord.com https://discordapp.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
-<meta name="referrer" content="no-referrer">
-<script>if (window.top !== window.self) { try { window.top.location.replace(window.self.location.href); } catch (e) {} document.documentElement.hidden = true; }</script>
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Shrink">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-180.png">
-<script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
+<meta name="color-scheme" content="dark">
+<title>Shrink video for Discord</title>
 <style>
-  :root {
-    --bg: #1e1f22;
-    --card: #2b2d31;
-    --line: #3f4147;
-    --text: #f2f3f5;
-    --muted: #b5bac1;
-    --primary: #5865f2;
-    --primary-text: #fff;
-    --good: #3ba55d;
-    --bad: #f23f43;
-    --radius: 14px;
-  }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #f2f3f5;
-      --card: #fff;
-      --line: #d7d9dd;
-      --text: #1e1f22;
-      --muted: #5c5f66;
-      --bad: #d83c3e;
-    }
-  }
+  :root { --bg:#1e1f22; --card:#2b2d31; --text:#f2f3f5; --mute:#a3a6aa; --accent:#5865f2; --ok:#3ba55d; --bad:#ed4245; }
   * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    min-height: 100dvh;
-    background: var(--bg);
-    color: var(--text);
-    font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
-    display: flex;
-    justify-content: center;
-  }
-  main { width: 100%; max-width: 440px; padding: 28px 0 24px; display: flex; flex-direction: column; gap: 20px; }
-  [hidden] { display: none !important; }
-  h1 { font-size: 28px; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.01em; }
-  h2 { font-size: 22px; line-height: 1.2; margin: 0 0 6px; }
-  h1:focus, h2:focus { outline: none; }
-  p { margin: 0; }
-  .muted { color: var(--muted); }
-  .small { font-size: 14px; }
-  .stack { display: flex; flex-direction: column; gap: 14px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--muted); }
-  .brand img { width: 28px; height: 28px; border-radius: 7px; }
-
-  .btn {
-    appearance: none; border: 0; cursor: pointer; text-align: center; text-decoration: none;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: 52px; padding: 12px 18px; width: 100%;
-    border-radius: 12px; font: inherit; font-weight: 700;
-    background: var(--card); color: var(--text); border: 1px solid var(--line);
-    -webkit-tap-highlight-color: transparent;
-  }
-  .btn:active { transform: scale(0.99); }
-  .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
-  .btn.big { min-height: 64px; font-size: 19px; }
-  .btn.link { background: none; border: 0; color: var(--muted); font-weight: 600; min-height: 44px; }
-  .btn:focus-visible, select:focus-visible, input:focus-visible + .box, summary:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-  .field { display: flex; flex-direction: column; gap: 6px; }
-  .field label { font-weight: 600; }
-  select {
-    font: inherit; font-size: 16px; color: var(--text); background: var(--card);
-    border: 1px solid var(--line); border-radius: 12px; min-height: 48px; padding: 8px 12px; width: 100%;
-  }
-  .check { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
-  .check input { width: 22px; height: 22px; accent-color: var(--primary); flex: none; }
-
-  input[type=text], input[type=date] {
-    font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
-    border: 1px solid var(--line); border-radius: 12px; min-height: 48px; padding: 8px 12px; width: 100%;
-  }
-  input[type=text]:focus-visible, input[type=date]:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  .item { padding: 12px; gap: 8px; display: flex; flex-direction: column; }
-  .item video { max-height: 30vh; }
-  .item .name { font-weight: 600; overflow-wrap: anywhere; }
-  .item .status.ok { color: var(--good); }
-  .item .status.err { color: var(--bad); }
-  .btn[disabled] { opacity: .6; cursor: default; }
-  video { width: 100%; max-height: 52vh; border-radius: var(--radius); background: #000; display: block; }
-  .bar { height: 14px; border-radius: 99px; background: var(--line); overflow: hidden; }
-  .bar > div { height: 100%; width: 0%; background: var(--primary); border-radius: 99px; transition: width .2s linear; }
-  .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-  .sizes { font-size: 20px; font-weight: 700; }
-  .sizes .arrow { color: var(--muted); font-weight: 400; }
-  .sizes .after { color: var(--good); }
-  .notice { border-left: 4px solid var(--primary); padding: 10px 12px; background: var(--card); border-radius: 8px; }
-  .notice.warn { border-color: #f0b232; }
-  .notice.bad { border-color: var(--bad); }
-  input[type=range] { width: 100%; accent-color: var(--primary); min-height: 36px; }
-  details summary { cursor: pointer; color: var(--muted); }
-  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
-  footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: auto; }
-  #dropHint { text-align: center; }
-  @media (hover: none) { #dropHint { display: none; } }
-  body.dragging main { outline: 3px dashed var(--primary); outline-offset: 6px; }
-  @media (prefers-reduced-motion: reduce) { .bar > div { transition: none; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom)); }
+  main { max-width:520px; margin:0 auto; }
+  h1 { font-size:24px; margin:8px 0 4px; }
+  h2 { font-size:20px; margin:8px 0; }
+  p { margin:8px 0; }
+  .mute { color:var(--mute); font-size:15px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:12px 0; }
+  button, .btn { display:block; width:100%; border:0; border-radius:12px; padding:16px; font:inherit; font-weight:600; color:#fff;
+         background:#4e5058; margin:10px 0; text-align:center; text-decoration:none; }
+  button.primary { background:var(--accent); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; }
+  .bar { height:14px; border-radius:7px; background:#111214; overflow:hidden; margin:14px 0 6px; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .warn { border-left:4px solid #faa61a; }
+  .ok { color:var(--ok); }
+  pre { white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--mute); max-height:200px; overflow:auto; }
+  [hidden] { display:none !important; }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
 </style>
 </head>
 <body>
 <main>
-  <div class="brand"><img src="icon-192.png" alt="" width="28" height="28"> Shrink for Discord</div>
-  <p id="inAppBanner" class="notice warn" hidden>Tip: if something doesn't work here, open this link in Safari (tap the compass or ⋯ icon).</p>
 
-  <!-- 1. pick a video -->
-  <section id="screen-idle" class="stack" data-screen>
-    <div>
-      <h1 tabindex="-1">Make a video small enough for Discord</h1>
-      <p class="muted">Pick a video and we'll squeeze it under Discord's limit so you can send it for free.</p>
-    </div>
-    <input id="file" class="vh" type="file" accept="video/*" multiple>
-    <label for="file" class="btn primary big" id="chooseBtn">Choose videos</label>
-    <div id="hookPrompt" class="notice warn stack" hidden>
-      <p id="hookPromptText"></p>
-      <button class="btn primary" id="hookConnect" type="button">Connect</button>
-      <button class="btn link" id="hookIgnore" type="button">No thanks</button>
-    </div>
-    <p id="hookStatus" class="muted small" hidden>✓ Connected to the group thread (<span id="hookThread"></span>). <button class="btn link" id="hookForget" type="button" style="display:inline;width:auto;min-height:0;padding:0">Disconnect</button></p>
-    <div class="field">
-      <label for="limit">Discord size limit</label>
-      <select id="limit">
-        <option value="10">10 MB (if 20 MB gets rejected)</option>
-        <option value="20" selected>20 MB (free Discord)</option>
-        <option value="50">50 MB (Nitro Basic)</option>
-      </select>
-    </div>
-    <label class="check"><input id="trimFirst" type="checkbox"><span>Let me trim it first</span></label>
-    <p id="dropHint" class="muted small">…or drop a video anywhere on this page</p>
-  </section>
+<section id="s-pick">
+  <h1>Shrink video for Discord</h1>
+  <p class="mute">One video at a time, made to fit <b>20 MB</b>. If it can't stay sharp in one piece, it's cut into parts. Everything happens on your phone; nothing is uploaded.</p>
+  <label class="btn primary" for="file" style="margin-top:20px">Choose a video</label>
+  <input id="file" type="file" accept="video/*">
+  <p class="mute" id="support" hidden></p>
+</section>
 
-  <!-- 2. optional trim -->
-  <section id="screen-trim" class="stack" data-screen hidden>
-    <div>
-      <h2 tabindex="-1">Trim your video</h2>
-      <p class="muted small" id="trimQueue"></p>
-      <p class="muted" id="trimInfo"></p>
-    </div>
-    <video id="trimVideo" playsinline muted controls preload="metadata"></video>
-    <div class="field">
-      <div class="row"><label for="trimStart">Start</label><span id="trimStartLabel" class="muted">0:00</span></div>
-      <input id="trimStart" type="range" min="0" max="1" step="0.1" value="0">
-    </div>
-    <div class="field">
-      <div class="row"><label for="trimEnd">End</label><span id="trimEndLabel" class="muted">0:00</span></div>
-      <input id="trimEnd" type="range" min="0" max="1" step="0.1" value="1">
-    </div>
-    <p id="trimSummary" class="notice" aria-live="polite"></p>
-    <button class="btn primary big" id="trimSplit" type="button" hidden>Split into parts</button>
-    <button class="btn big" id="trimGo" type="button">Shrink it</button>
-    <button class="btn link" id="trimBack" type="button">Choose a different video</button>
-  </section>
+<section id="s-plan" hidden>
+  <h2 id="planTitle"></h2>
+  <div class="card"><p id="planInfo"></p><p class="mute" id="planNote"></p></div>
+  <button class="primary" id="startBtn">Start</button>
+  <button id="planBack">Pick another video</button>
+</section>
 
-  <!-- 3. working -->
-  <section id="screen-work" class="stack" data-screen hidden>
-    <div>
-      <h2 tabindex="-1" id="workTitle">Shrinking your video…</h2>
-      <p class="muted small" id="workQueue"></p>
-      <p class="muted" id="workStatus" aria-live="polite">Getting started…</p>
-    </div>
-    <div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar"><div></div></div>
-    <div class="row muted"><span id="pct">0%</span><span id="eta"></span></div>
-    <p class="notice">Keep this screen open until it's done. Switching apps can pause it.</p>
-    <button class="btn link" id="cancelBtn" type="button">Cancel</button>
-  </section>
+<section id="s-work" hidden>
+  <h2 id="workTitle">Working…</h2>
+  <div class="bar"><div id="barFill"></div></div>
+  <p class="mute"><span id="pct">0%</span> · <span id="eta"></span></p>
+  <div class="card warn"><b>Keep this screen on and this page open.</b> If the phone locks or you switch apps, it can stop.</div>
+  <div id="partsWork"></div>
+  <div id="pause" class="card" hidden>
+    <p><b>Save these parts first.</b> Phones have limited memory, so I'm waiting until the parts below are saved or shared.</p>
+    <button class="primary" id="contBtn">Continue</button>
+  </div>
+  <button id="cancelBtn">Cancel</button>
+</section>
 
-  <!-- 4. done -->
-  <section id="screen-done" class="stack" data-screen hidden>
-    <div>
-      <h2 tabindex="-1" id="doneTitle">Ready to send!</h2>
-      <p class="sizes" id="doneSizes"></p>
-    </div>
-    <div id="results" class="stack"></div>
-    <p class="notice warn" id="doneNote" hidden></p>
-    <div class="field" id="nameField" hidden>
-      <label for="posterName">Your name (shown on the post)</label>
-      <input id="posterName" type="text" maxlength="60" autocomplete="nickname" enterkeyhint="done">
-    </div>
-    <p class="muted small" id="postTo" hidden></p>
-    <button class="btn primary big" id="postBtn" type="button" hidden>Post to the thread</button>
-    <p class="muted" id="postStatus" aria-live="polite" hidden></p>
-    <button class="btn big" id="shareBtn" type="button" hidden>Send with the share sheet</button>
-    <button class="btn" id="saveBtn" type="button">Save to my device</button>
-    <details class="small muted"><summary>Speed details</summary>
-      <pre id="speedLog" style="white-space:pre-wrap;word-break:break-word;font-size:12px;margin:8px 0"></pre>
-      <button class="btn" id="speedCopy" type="button">Copy speed details</button>
-    </details>
-    <button class="btn link" id="againBtn" type="button">Shrink more videos</button>
-  </section>
+<section id="s-done" hidden>
+  <h2 id="doneTitle">Done</h2>
+  <p class="mute" id="doneNote"></p>
+  <div id="partsDone"></div>
+  <button class="primary" id="againBtn">Do another video</button>
+</section>
 
-  <!-- 5. problems -->
-  <section id="screen-error" class="stack" data-screen hidden>
-    <div>
-      <h2 tabindex="-1" id="errTitle">That didn't work</h2>
-      <p id="errMsg"></p>
-    </div>
-    <details id="errDetails"><summary>Technical details</summary><pre id="errDetail"></pre></details>
-    <button class="btn" id="errCopy" type="button">Copy details</button>
-    <button class="btn primary" id="errBack" type="button">Try again</button>
-  </section>
+<section id="s-error" hidden>
+  <h2 id="errTitle">Something went wrong</h2>
+  <p id="errMsg"></p>
+  <pre id="errDetail"></pre>
+  <button id="errCopy">Copy details</button>
+  <button class="primary" id="errBack">Start over</button>
+</section>
 
-  <section id="screen-unsupported" class="stack" data-screen hidden>
-    <div>
-      <h2 tabindex="-1">This browser can't do it</h2>
-      <p id="unsupportedMsg"></p>
-    </div>
-  </section>
-
-  <footer>Runs on your device. <span id="version"></span></footer>
 </main>
 
-<noscript><p style="padding:16px">This page needs JavaScript.</p></noscript>
-<script>
-  // If the app script can't start (very old browser, blocked module), say so instead of doing nothing.
-  setTimeout(function () {
-    if (window.__drBooted) return;
-    document.querySelectorAll('[data-screen]').forEach(function (s) { s.hidden = true; });
-    var u = document.getElementById('screen-unsupported');
-    document.getElementById('unsupportedMsg').textContent =
-      "Your browser is too old for this page. On iPhone, update iOS (16.4 or newer) and open the link in Safari. On Android, use Chrome.";
-    u.hidden = false;
-  }, 6000);
+<script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
+<script type="module">
+import * as MB from 'mediabunny';
+import * as P from './plan.mjs';
+
+const { Input, ALL_FORMATS, BlobSource, Output, BufferTarget, Mp4OutputFormat, Conversion, ConversionCanceledError, Quality } = MB;
+const $ = (id) => document.getElementById(id);
+const VIDEO_CODECS = ['avc', 'vp9']; // H.264 plays everywhere in Discord; VP9 only where H.264 can't be encoded
+const MAX_UNSAVED = 3; // parts held in memory before pausing for the user to save them
+
+const MESSAGES = {
+  unreadable: ["Couldn't read that video", 'Pick it again from your camera roll or gallery.'],
+  novideo: ['No video found', "That file doesn't seem to contain video."],
+  codec: ["This browser can't open that video", 'Try Safari on iPhone or Chrome on Android. If it came from another app, save it to your camera roll first.'],
+  cantEncode: ["This browser can't shrink videos", 'On iPhone use Safari (iOS 16.4+). On Android use Chrome.'],
+  toobig: ["Couldn't get it small enough", 'Close other apps and try again, or pick a shorter video.'],
+  generic: ['Something went wrong', 'Close other apps to free memory and try again.'],
+};
+class Friendly extends Error { constructor(code, cause) { super(code); this.code = code; this.cause = cause; } }
+class Cancelled extends Error {}
+
+let info = null, plan = null, current = null, cancelled = false, busy = false, wakeLock = null;
+let parts = []; // finished parts: { name, blob, bytes, seconds, saved }
+let pauseResolve = null;
+const urls = new Set();
+
+// ------------------------------------------------------------ screens & helpers
+function show(name) {
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== 's-' + name;
+  window.scrollTo(0, 0);
+}
+function showError(e) {
+  console.error(e);
+  const code = e instanceof Friendly && MESSAGES[e.code] ? e.code : 'generic';
+  $('errTitle').textContent = MESSAGES[code][0];
+  $('errMsg').textContent = MESSAGES[code][1];
+  const cause = e instanceof Friendly ? e.cause || e : e;
+  $('errDetail').textContent = `${navigator.userAgent}\n\n${(cause && (cause.stack || cause.message)) || cause}`;
+  show('error');
+}
+async function keepAwake() {
+  try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); } } catch {}
+}
+function releaseAwake() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && busy) keepAwake(); });
+window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function setProgress(p) {
+  const pct = Math.max(0, Math.min(100, Math.round(p * 100)));
+  $('pct').textContent = pct + '%';
+  $('barFill').style.width = pct + '%';
+}
+
+// ------------------------------------------------------------ reading the video
+async function analyze(file) {
+  for (let attempt = 0; ; attempt++) {
+    // Phones hand over picked files lazily; touching the start first avoids a failed first read.
+    try { await file.slice(0, 4096).arrayBuffer(); } catch {}
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    try {
+      const video = await input.getPrimaryVideoTrack();
+      if (!video) throw new Friendly('novideo');
+      if (!(await video.canDecode())) throw new Friendly('codec');
+      const [width, height, duration, stats, codec] = await Promise.all([
+        video.getDisplayWidth(), video.getDisplayHeight(),
+        input.computeDuration().catch(() => video.getDurationFromMetadata()),
+        video.computePacketStats(120).catch(() => ({ averagePacketRate: 30 })),
+        video.getCodec().catch(() => '?'),
+      ]);
+      if (!(duration > 0) || !width || !height) throw new Error('Could not read size or length');
+      let audio = null; // sound trouble must not sink the video
+      try {
+        const a = await input.getPrimaryAudioTrack();
+        if (a) {
+          const [acodec, channels, decodable] = await Promise.all([a.getCodec(), a.getNumberOfChannels(), a.canDecode()]);
+          const bitrate = (await a.getAverageBitrate().catch(() => 0)) || (await a.computePacketStats(120).catch(() => ({}))).averageBitrate || 0;
+          if (decodable) audio = { codec: acodec, channels, bitrate };
+        }
+      } catch {}
+      return { input, file, width, height, duration, fps: stats.averagePacketRate || 30, audio, codec };
+    } catch (e) {
+      try { input.dispose(); } catch {}
+      if (attempt === 0 && !(e instanceof Friendly && e.code !== 'unreadable')) { await sleep(700); continue; }
+      throw e instanceof Friendly ? e : new Friendly('unreadable', e);
+    }
+  }
+}
+
+// ------------------------------------------------------------ encoding
+let aacReady = null;
+function ensureAac() {
+  aacReady ||= (async () => {
+    if (await MB.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 96000 })) return;
+    const { registerAacEncoder } = await import('./vendor/mediabunny-aac-encoder.min.mjs'); // iPhones before Safari 26
+    registerAacEncoder();
+  })();
+  return aacReady;
+}
+
+/** One pass over one time range. Keeps just the finished (<= ~20 MB) file in memory. */
+async function encodeOnce(range, videoBps, onProgress, software) {
+  const codec = await MB.getFirstEncodableVideoCodec(VIDEO_CODECS, { width: plan.width, height: plan.height, bitrate: videoBps });
+  if (!codec) throw new Friendly('cantEncode');
+  let audio; // undefined = copy the sound untouched
+  const a = info.audio;
+  if (!a) audio = { discard: true };
+  else if (!(a.codec === 'aac' && a.bitrate && a.bitrate <= 100000)) {
+    await ensureAac();
+    audio = { codec: 'aac', numberOfChannels: Math.min(2, a.channels || 2), quality: new Quality({ bitrate: P.AUDIO_BPS }) };
+  }
+  const video = { codec, width: plan.width, height: plan.height, fit: 'fill', quality: new Quality({ bitrate: videoBps, bitrateMode: 'constant' }) };
+  if (info.fps > plan.fps + 1) video.frameRate = plan.fps;
+  if (software) video.hardwareAcceleration = 'prefer-software';
+  const whole = range.start <= 0.05 && range.end >= info.duration - 0.05;
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+  const conv = await Conversion.init({ input: info.input, output, video, audio, trim: whole ? undefined : range, tags: {}, showWarnings: false });
+  if (!conv.isValid) throw new Friendly('cantEncode', new Error('Not valid: ' + conv.discardedTracks.map((t) => t.reason).join(', ')));
+  conv.onProgress = onProgress;
+  current = conv;
+  try { await conv.execute(); }
+  catch (e) { if (cancelled || e instanceof ConversionCanceledError) throw new Cancelled(); throw e; }
+  finally { current = null; }
+  return output.target.buffer;
+}
+
+/** A failed pass is retried after a pause (the hardware encoder may still be freeing up), then once more in software. */
+async function encodeRetry(range, bps, onProgress) {
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try { return await encodeOnce(range, bps, onProgress, i === 2); }
+    catch (e) {
+      if (e instanceof Cancelled || e instanceof Friendly) throw e;
+      last = e; console.warn('pass failed', e);
+      await sleep(1500);
+      if (cancelled) throw new Cancelled();
+    }
+  }
+  throw last;
+}
+
+let doneCount = 0, totalParts = 1;
+function progressFn() {
+  const t0 = performance.now();
+  return (p) => {
+    setProgress((doneCount + p) / totalParts);
+    const el = (performance.now() - t0) / 1000;
+    const total = P.formatDuration(((el / Math.max(p, 0.01)) * (1 - p)) + (totalParts - doneCount - 1) * (el / Math.max(p, 0.01)));
+    $('eta').textContent = p > 0.05 && el > 4 ? `about ${total} left` : '';
+  };
+}
+
+async function maybePause() {
+  const unsaved = parts.filter((p) => p.blob && !p.saved).length;
+  if (unsaved < MAX_UNSAVED) return;
+  $('pause').hidden = false;
+  $('workTitle').textContent = 'Save your parts';
+  await new Promise((r) => (pauseResolve = r));
+  pauseResolve = null;
+  $('pause').hidden = true;
+  $('workTitle').textContent = 'Shrinking…';
+  for (const p of parts) if (p.saved && p.blob) releasePart(p);
+  renderParts();
+}
+
+async function doRange(range, depth = 0) {
+  await maybePause();
+  if (cancelled) throw new Cancelled();
+  let bps = plan.videoBps;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const buf = await encodeRetry(range, bps, progressFn());
+    if (buf.byteLength <= P.HARD_MAX_BYTES) {
+      doneCount++;
+      setProgress(doneCount / totalParts);
+      const n = parts.length + 1;
+      parts.push({ name: outName(n), blob: new Blob([buf], { type: 'video/mp4' }), bytes: buf.byteLength, seconds: range.end - range.start, saved: false });
+      renderParts();
+      return;
+    }
+    bps = P.retryBitrate(bps, P.AIM_BYTES, buf.byteLength);
+    $('workTitle').textContent = 'Squeezing a bit more…';
+  }
+  // Still over after three tries: cut this piece in two instead.
+  if (range.end - range.start < 6 || depth >= 3) throw new Friendly('toobig');
+  totalParts++;
+  const mid = (range.start + range.end) / 2;
+  await doRange({ start: range.start, end: mid }, depth + 1);
+  await doRange({ start: mid, end: range.end }, depth + 1);
+}
+
+function outName(n) {
+  const base = (info.file.name || 'video').replace(/\.[^.]+$/, '').replace(/[^\w.\- ]+/g, '_').slice(0, 50) || 'video';
+  return plan.parts > 1 || n > 1 ? `${base}-part${n}.mp4` : `${base}-discord.mp4`;
+}
+
+async function run() {
+  busy = true; cancelled = false; parts = []; doneCount = 0; totalParts = plan.parts;
+  show('work'); setProgress(0); $('eta').textContent = ''; $('pause').hidden = true; $('partsWork').replaceChildren();
+  $('workTitle').textContent = 'Shrinking…';
+  keepAwake();
+  try {
+    for (const r of P.splitRanges(info.duration, plan.parts)) await doRange(r);
+    finish();
+  } catch (e) {
+    if (e instanceof Cancelled) { reset(); show('pick'); }
+    else showError(e);
+  } finally { busy = false; releaseAwake(); }
+}
+
+// ------------------------------------------------------------ results
+function releasePart(p) { p.blob = null; }
+function blobUrl(blob) { const u = URL.createObjectURL(blob); urls.add(u); return u; }
+
+function partCard(p) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const t = document.createElement('div');
+  t.textContent = p.name;
+  t.style.fontWeight = '600';
+  const m = document.createElement('div');
+  m.className = 'mute';
+  m.textContent = `${P.formatBytes(p.bytes)} · ${P.formatDuration(p.seconds)}` + (p.saved ? ' · saved ✓' : '');
+  card.append(t, m);
+  if (p.blob) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const file = new File([p.blob], p.name, { type: 'video/mp4' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      const share = document.createElement('button');
+      share.className = 'primary';
+      share.textContent = 'Share';
+      share.onclick = async () => {
+        try { await navigator.share({ files: [file] }); p.saved = true; renderParts(); }
+        catch (e) { if (e && e.name !== 'AbortError') alert("Couldn't open the share sheet. Use Save instead."); }
+      };
+      row.append(share);
+    }
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    save.onclick = () => {
+      const a = document.createElement('a');
+      a.href = blobUrl(p.blob); a.download = p.name;
+      document.body.append(a); a.click(); a.remove();
+      p.saved = true;
+      setTimeout(renderParts, 300);
+    };
+    row.append(save);
+    card.append(row);
+  }
+  return card;
+}
+function renderParts() {
+  for (const id of ['partsWork', 'partsDone']) $(id).replaceChildren(...parts.map(partCard));
+  if (pauseResolve) { // the Continue button works once enough parts are saved
+    const unsaved = parts.filter((p) => p.blob && !p.saved).length;
+    $('contBtn').disabled = unsaved >= MAX_UNSAVED;
+  }
+}
+function finish() {
+  $('doneTitle').textContent = parts.length > 1 ? `Done: ${parts.length} parts` : 'Done';
+  $('doneNote').textContent = parts.length > 1 ? 'Send them in order. Each one is under 20 MB.' : 'Under 20 MB, ready for Discord.';
+  renderParts();
+  show('done');
+}
+
+function reset() {
+  for (const u of urls) URL.revokeObjectURL(u);
+  urls.clear();
+  parts = [];
+  try { info && info.input.dispose(); } catch {}
+  info = plan = null;
+  $('file').value = '';
+  $('partsWork').replaceChildren(); $('partsDone').replaceChildren();
+}
+
+// ------------------------------------------------------------ wiring
+$('file').addEventListener('change', async () => {
+  const file = ($('file').files || [])[0];
+  if (!file || busy) return;
+  busy = true;
+  try {
+    reset(); // reset clears the input value, so keep `file` from above
+    info = await analyze(file);
+    const bigEnough = file.size > P.HARD_MAX_BYTES || !['avc', 'h264'].includes(info.codec);
+    if (!bigEnough) {
+      // Already fits and is H.264: no need to touch it.
+      parts = [{ name: file.name, blob: file, bytes: file.size, seconds: info.duration, saved: false }];
+      info.input.dispose(); info = null;
+      $('doneTitle').textContent = 'Already small enough';
+      $('doneNote').textContent = 'This one is under 20 MB already, so it was left as it is.';
+      renderParts(); show('done');
+      return;
+    }
+    plan = P.makePlan({ duration: info.duration, width: info.width, height: info.height, fps: info.fps, audioBps: info.audio ? P.AUDIO_BPS : 0 });
+    const side = plan.shortSide;
+    $('planTitle').textContent = plan.parts === 1 ? 'One video' : `${plan.parts} parts`;
+    $('planInfo').textContent = `${P.formatDuration(info.duration)} · ${P.formatBytes(file.size)} → ` +
+      (plan.parts === 1 ? `one video, ${side}p.` : `${plan.parts} videos of about ${P.formatDuration(plan.partSeconds)} each, ${side}p.`);
+    $('planNote').textContent = plan.parts === 1 ? 'It fits in one piece and stays sharp.'
+      : 'In one piece it would look blurry, so it is cut into equal parts. Each part is under 20 MB.';
+    $('startBtn').textContent = plan.parts === 1 ? 'Shrink it' : `Shrink into ${plan.parts} parts`;
+    show('plan');
+  } catch (e) { showError(e); }
+  finally { busy = false; }
+});
+$('startBtn').onclick = () => { if (!busy && plan) run(); };
+$('planBack').onclick = () => { reset(); show('pick'); };
+$('cancelBtn').onclick = async () => { cancelled = true; if (pauseResolve) pauseResolve(); if (current) await current.cancel(); };
+$('contBtn').onclick = () => { if (pauseResolve) pauseResolve(); };
+$('againBtn').onclick = () => { reset(); show('pick'); };
+$('errBack').onclick = () => { reset(); show('pick'); };
+$('errCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('errDetail').textContent); $('errCopy').textContent = 'Copied'; } catch { $('errCopy').textContent = 'Select the text above and copy it'; }
+};
+
+if (!('VideoEncoder' in window) || !('VideoDecoder' in window) || !window.isSecureContext) {
+  $('support').hidden = false;
+  $('support').textContent = "This browser can't shrink videos. Use Safari on iPhone (iOS 16.4+) or Chrome on Android, over https.";
+  $('file').disabled = true;
+}
+// Older versions of this tool installed an offline cache; clear it so updates always show.
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
 </script>
-<script src="version.js"></script>
-<script src="budget.js"></script>
-<script type="module" src="app.js"></script>
 </body>
 </html>
