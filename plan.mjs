@@ -77,3 +77,11 @@ export function splitRanges(duration, parts) {
 export function retryBitrate(videoBps, aim, actual) {
   return Math.max(100_000, Math.floor(videoBps * (aim / actual) * 0.9));
 }
+
+// ---- added for the multi-video page (queue/); makePlan above is unchanged ----
+export const MAX_BPP = 0.2; // above this many bits per pixel per frame extra bitrate is wasted on a phone-sized video
+
+/** Short clips would otherwise be given the whole 20 MB budget; no picture needs that. */
+export function capBitrate(bps, width, height, fps) {
+  return Math.min(bps, Math.round(MAX_BPP * width * height * fps));
+}

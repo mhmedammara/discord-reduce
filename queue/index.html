@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Shrink videos for Discord (queue)</title>
+<style>
+  :root { --bg:#1e1f22; --card:#2b2d31; --text:#f2f3f5; --mute:#a3a6aa; --accent:#5865f2; --ok:#3ba55d; --bad:#ed4245; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom)); }
+  main { max-width:520px; margin:0 auto; }
+  h1 { font-size:24px; margin:8px 0 4px; }
+  h2 { font-size:20px; margin:8px 0; }
+  h3 { margin:0; font-size:17px; word-break:break-word; }
+  p { margin:8px 0; }
+  a { color:#9fa8ff; }
+  .mute { color:var(--mute); font-size:15px; }
+  .small { font-size:13px; text-align:center; }
+  .left { text-align:left; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:12px 0; }
+  button, .btn { display:block; width:100%; border:0; border-radius:12px; padding:16px; font:inherit; font-weight:600; color:#fff;
+         background:#4e5058; margin:10px 0; text-align:center; text-decoration:none; }
+  button.primary { background:var(--accent); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; margin:6px 0 0; padding:14px 8px; }
+  .bar { height:14px; border-radius:7px; background:#111214; overflow:hidden; margin:14px 0 6px; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .warn { border-left:4px solid #faa61a; }
+  .steps { margin:16px 0 20px; padding-left:22px; } .steps li { margin:6px 0; }
+  .link { background:none; width:auto; display:inline-block; padding:10px 4px; color:var(--mute); font-weight:400; font-size:14px; text-decoration:underline; }
+  .item { border-left:4px solid transparent; }
+  .item[data-state=waiting] { opacity:.75; }
+  .item[data-state=working] { border-left-color:var(--accent); }
+  .item[data-state=done] { border-left-color:var(--ok); }
+  .item[data-state=failed] { border-left-color:var(--bad); }
+  .item[data-state=stopped] { border-left-color:#faa61a; }
+  .err { color:#ff9a9c; margin:8px 0 0; font-size:15px; }
+  .partrow { border-top:1px solid #3a3c42; margin-top:10px; padding-top:10px; }
+  button:focus-visible, h1:focus-visible, h2:focus-visible, a:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+  h1:focus, h2:focus { outline:none; }
+  [hidden] { display:none !important; }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
+</style>
+</head>
+<body>
+<main>
+
+<section id="s-pick">
+  <h1 tabindex="-1">Shrink videos for Discord</h1>
+  <p class="mute">Makes videos fit Discord's free <b>20 MB</b> limit. Long ones are cut into parts so they stay sharp.</p>
+  <ol class="steps">
+    <li>Pick up to 10 videos</li>
+    <li>They're shrunk one after another, right here on your phone</li>
+    <li>Share each result straight to Discord</li>
+  </ol>
+  <button class="primary" id="filesBtn">Choose videos</button>
+  <input id="file" type="file" accept="video/*" multiple tabindex="-1" aria-hidden="true">
+  <p class="mute small">Private: nothing leaves your phone. Each video can be up to about 30 minutes.</p>
+  <p class="mute" id="support" hidden></p>
+</section>
+
+<section id="s-queue" hidden>
+  <h2 id="qTitle" tabindex="-1">Working…</h2>
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><div id="barFill"></div></div>
+  <p class="mute"><span id="pct">0%</span> <span id="eta"></span></p>
+  <p class="mute" id="status" aria-live="polite"></p>
+  <p class="mute" id="limitNote" hidden></p>
+  <p class="mute" id="qNote"></p>
+  <div class="card warn" id="keepOn"><b>Keep this screen on.</b> If the phone locks or you switch apps, it can stop.</div>
+  <div class="card warn" id="pause" hidden><b>Waiting for you.</b> The phone can only hold a few finished parts. Tap <b>Share</b> or <b>Save</b> on one below and it carries on by itself.</div>
+  <button class="primary" id="skipBtn" hidden>Skip copying, use the original</button>
+  <div id="list"></div>
+  <button id="stopBtn">Stop</button>
+  <button class="primary" id="retryBtn" hidden>Try the unfinished ones again</button>
+  <button class="primary" id="againBtn" hidden>Choose more videos</button>
+  <div style="text-align:center"><button class="link" id="logBtn">Copy debug log</button></div>
+</section>
+
+<p class="mute small" style="margin-top:28px;opacity:.7">Queue beta v2.1.0 · <a href="../">single-video version</a></p>
+</main>
+
+<script type="importmap">{"imports":{"mediabunny":"../vendor/mediabunny.min.mjs"}}</script>
+<script type="module">
+import * as MB from 'mediabunny';
+import * as P from '../plan.mjs';
+import * as Q from './queue.mjs';
+
+const { Input, ALL_FORMATS, BlobSource, Output, BufferTarget, Mp4OutputFormat, Conversion, ConversionCanceledError, Quality } = MB;
+const $ = (id) => document.getElementById(id);
+const VIDEO_CODECS = ['avc', 'vp9']; // H.264 plays everywhere in Discord; VP9 only where H.264 can't be encoded
+
+// Test-only knobs in the address (?maxheld=2&aim=2000000); ignored values fall back to the real limits.
+const params = new URLSearchParams(location.search);
+const MAX_HELD = Math.min(8, Math.max(2, Number(params.get('maxheld')) || Q.MAX_HELD));
+const AIM_BYTES = Math.min(P.AIM_BYTES, Math.max(500_000, Number(params.get('aim')) || P.AIM_BYTES));
+
+const READ_TIMEOUT = 20000, WRITE_TIMEOUT = 30000, COPY_STALL_LIMIT = 90000;
+const ANALYZE_TIMEOUT = 90000, INIT_TIMEOUT = 60000, READ_ALL_TIMEOUT = 60000, ENCODE_STALL_SECONDS = 45;
+const CHUNK = 4 * 1024 * 1024;
+
+class Friendly extends Error { constructor(code, detail) { super(code); this.code = code; this.detail = detail; } }
+class Cancelled extends Error {}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function timeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => (t = setTimeout(() => rej(new DOMException(`no data for ${ms / 1000}s`, 'TimeoutError')), ms)))]).finally(() => clearTimeout(t));
+}
+
+// ------------------------------------------------------------ state
+let items = []; // one per picked video; see startBatch()
+let running = false, stopRequested = false, stopSignal = null, stopFire = () => {};
+let act = null; // the video being worked on right now: stage, timers and what to cancel
+let wakeLock = null, pauseResolve = null, seq = 0;
+
+// Short timestamped log, copyable, so a stall on someone's phone can be diagnosed.
+const logLines = [];
+const t0 = performance.now();
+function note(msg) {
+  logLines.push(`[${((performance.now() - t0) / 1000).toFixed(1)}s]${act ? ` #${act.pos + 1}` : ''} ${msg}`);
+  if (logLines.length > 400) logLines.shift();
+}
+window.__drLog = logLines; // read by the automated tests
+window.addEventListener('unhandledrejection', (e) => note(`unhandled: ${e.reason && (e.reason.message || e.reason)}`));
+
+// Everything that waits on the phone races against this, so Stop always works even if a read or encoder hangs.
+function newRun() {
+  stopRequested = false;
+  stopSignal = new Promise((_, rej) => (stopFire = () => rej(new Cancelled())));
+  stopSignal.catch(() => {});
+}
+const guard = (p) => Promise.race([p, stopSignal]);
+const throwIfStopped = () => { if (stopRequested) throw new Cancelled(); };
+
+// ------------------------------------------------------------ screens, wake lock
+function show(name) {
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== 's-' + name;
+  window.scrollTo(0, 0);
+  const h = document.querySelector(`#s-${name} h1, #s-${name} h2`);
+  if (h) h.focus({ preventScroll: true });
+}
+async function keepAwake() {
+  try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); } } catch {}
+}
+function releaseAwake() { try { wakeLock && wakeLock.release(); } catch {} wakeLock = null; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && running) keepAwake(); });
+const allParts = () => items.flatMap((i) => i.parts).sort((a, b) => a.seq - b.seq);
+const unsavedCount = () => allParts().filter((p) => p.blob && !p.saved).length;
+window.addEventListener('beforeunload', (e) => { if (running || unsavedCount() > 0) { e.preventDefault(); e.returnValue = ''; } });
+
+function setOverall(frac) {
+  const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+  $('barFill').parentNode.setAttribute('aria-valuenow', pct);
+  $('pct').textContent = pct + '%';
+  $('barFill').style.width = pct + '%';
+}
+
+// ------------------------------------------------------------ progress ticker and stall watchdog
+setInterval(() => {
+  const ctx = act;
+  if (!running || !ctx) { $('status').textContent = ''; $('skipBtn').hidden = true; return; }
+  const quiet = Math.floor((Date.now() - ctx.lastMove) / 1000);
+  let label = '';
+  if (ctx.stage === 'copying') label = `Copying the video to the phone… ${Math.round(ctx.copyFrac * 100)}%`;
+  else if (ctx.stage === 'reading') label = 'Reading the video…';
+  else if (ctx.stage === 'paused') label = 'Waiting for you to share or save a part';
+  else if (ctx.stage === 'encoding') label = ctx.totalParts > 1 ? `Shrinking part ${Math.min(ctx.doneCount + 1, ctx.totalParts)} of ${ctx.totalParts}` : 'Shrinking the video';
+  const prefix = ctx.total > 1 ? `Video ${ctx.pos + 1} of ${ctx.total}: ` : '';
+  $('status').textContent = label ? prefix + label + (quiet >= 5 && ctx.stage !== 'paused' ? ` · no change for ${quiet}s` : '') : '';
+  $('skipBtn').hidden = !(ctx.stage === 'copying' && quiet >= 8 && ctx.skipCopy);
+  if (ctx.stage === 'copying' && quiet >= 25 && ctx.skipCopy) { note('copy stalled for 25s'); ctx.skipCopy(); }
+  if (ctx.stage === 'encoding' && ctx.current && quiet > ENCODE_STALL_SECONDS && !ctx.stalled) {
+    // The phone's encoder has stopped answering: cancel this pass (the retry loop starts another). If even the
+    // cancel is ignored, give up on it after a few seconds instead of waiting forever.
+    ctx.stalled = true; note(`encoder stalled for ${ENCODE_STALL_SECONDS}s, restarting this part`);
+    ctx.current.cancel().catch(() => {});
+    setTimeout(() => ctx.stallReject && ctx.stallReject(new Error('encoder stalled')), 8000);
+  }
+}, 1000);
+
+// ------------------------------------------------------------ private copy of the picked file
+// On Android the picked file is a lazy handle to the phone's content provider; reads from it fail at random
+// (NotReadableError / "network error"), and encoding reads the file many times. So each video is read once, in order,
+// with retries and resuming, into the page's private storage, and everything after that reads the copy. The copy is
+// deleted as soon as that video is finished. Where there is no private storage (older iPhones) or no room, the original
+// is used. A copy that stalls is skipped (automatically, or with the Skip button).
+const COPY_PREFIX = 'picked-video-';
+const opfs = async () => { try { return await navigator.storage.getDirectory(); } catch { return null; } };
+async function removeCopy(name) {
+  if (!name) return;
+  for (let i = 0; i < 3; i++) {
+    try { await (await opfs())?.removeEntry(name); return; }
+    catch (e) { if (e && e.name === 'NotFoundError') return; await sleep(3000); } // may still be locked by a copy being abandoned
+  }
+}
+async function cleanStale() { // copies of closed tabs; only ones old enough that no tab can still be using them
+  try {
+    const dir = await opfs();
+    if (!dir || !dir.entries) return;
+    for await (const [name] of dir.entries()) {
+      const made = Number(name.startsWith(COPY_PREFIX) && name.slice(COPY_PREFIX.length).split('-')[0]);
+      if (made && Date.now() - made > 6 * 3600 * 1000) await dir.removeEntry(name).catch(() => {});
+    }
+  } catch {}
+}
+async function roomForCopy(size) {
+  try {
+    const e = await navigator.storage.estimate();
+    if (e && e.quota && typeof e.usage === 'number') return e.quota - e.usage > size * 1.1 + 50e6;
+  } catch {}
+  return true;
+}
+async function copySlices(ctx, file, w, st) {
+  while (st.pos < file.size) {
+    throwIfStopped();
+    if (ctx.abandoned) throw new Error('copy abandoned');
+    const end = Math.min(file.size, st.pos + CHUNK);
+    const buf = await timeout(file.slice(st.pos, end).arrayBuffer(), READ_TIMEOUT);
+    await timeout(w.write(buf), WRITE_TIMEOUT); // a hung write to private storage must not freeze everything
+    st.pos = end; st.gain = ctx.lastMove = Date.now(); ctx.copyFrac = st.pos / file.size;
+  }
+}
+async function copyStream(ctx, file, w, st) { // some phones only hand over long videos as a one-way stream
+  const reader = file.stream().getReader();
+  let seen = 0;
+  try {
+    for (;;) {
+      throwIfStopped();
+      const { value, done } = await timeout(reader.read(), READ_TIMEOUT);
+      if (done) break;
+      const start = seen; seen += value.byteLength;
+      if (seen <= st.pos) continue; // catching up to where reading stopped
+      if (ctx.abandoned) throw new Error('copy abandoned');
+      await timeout(w.write(start >= st.pos ? value : value.subarray(st.pos - start)), WRITE_TIMEOUT);
+      st.pos = seen; st.gain = ctx.lastMove = Date.now(); ctx.copyFrac = Math.min(1, st.pos / file.size);
+    }
+  } finally { reader.cancel().catch(() => {}); }
+  if (st.pos < file.size) st.short = true; // the video is shorter than the phone reported
+}
+async function makeLocalCopy(ctx, file) {
+  const name = (ctx.copyName = `${COPY_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  note(`copy start: ${(file.size / 1e6).toFixed(0)} MB, ${file.type || 'unknown type'}`);
+  let handle, w;
+  try { handle = await (await opfs())?.getFileHandle(name, { create: true }); w = await handle?.createWritable?.(); } catch {}
+  if (!w) {
+    note('no private storage, using the original');
+    if (handle) removeCopy(name);
+    ctx.copyName = '';
+    await timeout(file.slice(0, Math.min(file.size, 65536)).arrayBuffer(), READ_TIMEOUT);
+    return file;
+  }
+  const st = { pos: 0, gain: Date.now(), short: false };
+  let fails = 0;
+  try {
+    while (st.pos < file.size && !st.short) {
+      try { await (fails % 3 === 2 && file.stream ? copyStream : copySlices)(ctx, file, w, st); }
+      catch (e) {
+        if (e instanceof Cancelled || ctx.abandoned || (e && e.name === 'QuotaExceededError')) throw e;
+        fails++; note(`copy read failed at ${(st.pos / 1e6).toFixed(0)} MB (${e && e.name}: ${e && e.message})`);
+        if (Date.now() - st.gain > COPY_STALL_LIMIT) throw e;
+        await sleep(Math.min(1000 * fails, 5000));
+      }
+    }
+    await timeout(w.close(), WRITE_TIMEOUT);
+    const local = await handle.getFile();
+    if (!local.size && file.size) throw new DOMException('the copy came out empty', 'NotReadableError');
+    note(`copy done (${(local.size / 1e6).toFixed(0)} MB)`);
+    return local;
+  } catch (e) {
+    Promise.resolve(w.abort && w.abort()).catch(() => {});
+    removeCopy(name); ctx.copyName = '';
+    throw e;
+  }
+}
+/** Copies the file, but never gets stuck on it: any failure, a stall, or the Skip button falls back to the original. */
+async function prepareFile(ctx, file) {
+  ctx.stage = 'copying'; ctx.lastMove = Date.now(); ctx.copyFrac = 0;
+  if (!(await roomForCopy(file.size))) { note('not enough free space for a copy; using the original'); return file; }
+  const skip = new Promise((r) => (ctx.skipCopy = r));
+  const copy = makeLocalCopy(ctx, file).catch((e) => {
+    if (e instanceof Cancelled) throw e;
+    note(`copy failed (${e && e.name}: ${e && e.message}); using the original file`);
+    return file;
+  });
+  try {
+    return await Promise.race([copy, skip.then(() => { ctx.abandoned = true; note('copy skipped; using the original file'); return file; })]);
+  } finally { ctx.skipCopy = null; }
+}
+
+// ------------------------------------------------------------ reading the video
+/** Looks at the video and lets go of the file again; returns plain facts. */
+async function analyze(file) {
+  for (let attempt = 0; ; attempt++) {
+    const input = new Input({ source: new BlobSource(file, { useStreamReader: false }), formats: ALL_FORMATS });
+    try {
+      const video = await input.getPrimaryVideoTrack();
+      if (!video) throw new Friendly('novideo');
+      const [codec, canDecode] = await Promise.all([video.getCodec().catch(() => '?'), video.canDecode().catch(() => false)]);
+      const [width, height, duration, stats] = await Promise.all([
+        video.getDisplayWidth(), video.getDisplayHeight(),
+        input.computeDuration().catch(() => video.getDurationFromMetadata()),
+        video.computePacketStats(120).catch(() => ({ averagePacketRate: 30 })),
+      ]);
+      if (!(duration > 0) || !width || !height) throw new Error('Could not read size or length');
+      let audio = null; // sound trouble must not sink the video
+      try {
+        const a = await input.getPrimaryAudioTrack();
+        if (a) {
+          const [acodec, channels, decodable] = await Promise.all([a.getCodec(), a.getNumberOfChannels(), a.canDecode()]);
+          const bitrate = (await a.getAverageBitrate().catch(() => 0)) || (await a.computePacketStats(120).catch(() => ({}))).averageBitrate || 0;
+          if (decodable) audio = { codec: acodec, channels, bitrate };
+        }
+      } catch {}
+      return { width, height, duration, fps: stats.averagePacketRate || 30, audio, codec, canDecode };
+    } catch (e) {
+      if (attempt === 0 && !(e instanceof Friendly)) { await sleep(700); continue; }
+      throw e instanceof Friendly ? e : new Friendly('unreadable', e);
+    } finally { try { input.dispose(); } catch {} }
+  }
+}
+function analyzeSafely(file) { // a read that hangs must not hang the queue
+  const p = analyze(file);
+  return timeout(p, ANALYZE_TIMEOUT).catch((e) => { p.catch(() => {}); throw e; });
+}
+
+// ------------------------------------------------------------ encoding
+let aacReady = null;
+function ensureAac() {
+  aacReady ||= (async () => {
+    if (await MB.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 96000 })) return;
+    const { registerAacEncoder } = await import('../vendor/mediabunny-aac-encoder.min.mjs'); // iPhones before Safari 26
+    registerAacEncoder();
+  })();
+  return aacReady;
+}
+
+/** One pass over one time range. Each pass opens the file afresh, so a stuck pass can't poison the next one. */
+async function encodeOnce(ctx, range, videoBps, mode) {
+  const { info, plan } = ctx;
+  ctx.stalled = false; ctx.stage = 'encoding'; ctx.lastMove = Date.now(); ctx.lastP = -1; ctx.passStart = performance.now();
+  note(`pass: ${P.formatDuration(range.start)}-${P.formatDuration(range.end)} at ${Math.round(videoBps / 1000)} kbps, ${plan.width}x${plan.height}, mode ${mode}`);
+  const codec = await guard(MB.getFirstEncodableVideoCodec(VIDEO_CODECS, { width: plan.width, height: plan.height, bitrate: videoBps }));
+  if (!codec) throw new Friendly('cantEncode');
+  let audio; // undefined = copy the sound untouched
+  const a = info.audio;
+  if (!a) audio = { discard: true };
+  else if (!(a.codec === 'aac' && a.bitrate && a.bitrate <= 100000)) {
+    await guard(ensureAac());
+    audio = { codec: 'aac', numberOfChannels: Math.min(2, a.channels || 2), quality: new Quality({ bitrate: P.AUDIO_BPS }) };
+  }
+  const video = { codec, width: plan.width, height: plan.height, fit: 'fill', quality: new Quality({ bitrate: videoBps, bitrateMode: mode === 'hw-variable' ? 'variable' : 'constant' }) };
+  if (info.fps > plan.fps + 1) video.frameRate = plan.fps;
+  if (mode === 'software') video.hardwareAcceleration = 'prefer-software';
+  const whole = range.start <= 0.05 && range.end >= info.duration - 0.05;
+  const input = new Input({ source: new BlobSource(ctx.local, { useStreamReader: false }), formats: ALL_FORMATS });
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+  try {
+    const initP = Conversion.init({ input, output, video, audio, trim: whole ? undefined : range, tags: {}, showWarnings: false });
+    let conv;
+    try { conv = await guard(timeout(initP, INIT_TIMEOUT)); }
+    catch (e) { initP.then((c) => c.cancel().catch(() => {}), () => {}); throw e; }
+    if (!conv.isValid) throw new Friendly('cantEncode', new Error('Not valid: ' + conv.discardedTracks.map((t) => t.reason).join(', ')));
+    conv.onProgress = (p) => onPartProgress(ctx, p);
+    ctx.current = conv;
+    const stallWatch = new Promise((_, rej) => (ctx.stallReject = rej));
+    stallWatch.catch(() => {});
+    const exec = conv.execute();
+    exec.catch(() => {});
+    try { await guard(Promise.race([exec, stallWatch])); }
+    catch (e) {
+      if (ctx.stalled) throw new Error(`encoder stalled (no progress for ${ENCODE_STALL_SECONDS} s)`);
+      if (stopRequested || e instanceof ConversionCanceledError) throw new Cancelled();
+      throw e;
+    }
+  } finally {
+    ctx.current = null; ctx.stallReject = null;
+    try { input.dispose(); } catch {}
+  }
+  const buf = output.target.buffer;
+  if (!buf || !buf.byteLength) throw new Error('the encoder produced an empty file');
+  await guard(validateOutput(buf, range.end - range.start));
+  note(`pass done: ${(buf.byteLength / 1e6).toFixed(1)} MB in ${((performance.now() - ctx.passStart) / 1000).toFixed(0)} s`);
+  return buf;
+}
+
+/** A phone encoder that quietly produces nothing is worse than one that fails: look inside the result before keeping it. */
+async function validateOutput(buf, seconds) {
+  const input = new Input({ source: new MB.BufferSource(buf), formats: ALL_FORMATS });
+  try {
+    const v = await input.getPrimaryVideoTrack();
+    if (!v) throw new Error('the encoder produced no video');
+    const stats = await v.computePacketStats(60);
+    if (!stats.packetCount) throw new Error('the encoder produced no video frames');
+    const d = await v.computeDuration(); // the picture itself, not the sound: frames that stop early must not slip through
+    if (!(d >= seconds * 0.5)) throw new Error(`the result is too short (${d.toFixed(1)}s of ${seconds.toFixed(1)}s)`);
+  } finally { try { input.dispose(); } catch {} }
+}
+
+/** A failed pass is retried after a pause (the hardware encoder may still be freeing up), then once more in software. */
+async function encodeRetry(ctx, range, bps) {
+  let last;
+  for (let i = 0; i < 3; i++) {
+    throwIfStopped();
+    try { return await encodeOnce(ctx, range, bps, ['hw', 'hw-variable', 'software'][i]); }
+    catch (e) {
+      if (e instanceof Cancelled || e instanceof Friendly) throw e;
+      last = e; console.warn('pass failed', e); note(`pass ${i + 1} failed: ${e && e.message}`);
+      await guard(sleep(1500));
+    }
+  }
+  throw last;
+}
+
+function onPartProgress(ctx, p) {
+  if (act !== ctx) return; // a pass we gave up on must not move the bar
+  if (Math.abs(p - ctx.lastP) > 0.0005) { ctx.lastP = p; ctx.lastMove = Date.now(); }
+  setOverall((ctx.pos + (ctx.doneCount + p) / ctx.totalParts) / ctx.total);
+  const el = (performance.now() - ctx.passStart) / 1000;
+  const perPart = el / Math.max(p, 0.01);
+  $('eta').textContent = p > 0.05 && el > 4 ? `· about ${P.formatDuration(perPart * (1 - p) + (ctx.totalParts - ctx.doneCount - 1) * perPart)} left for this video` : '';
+}
+
+// ------------------------------------------------------------ memory: finished parts are bounded
+function releasePart(p) { p.blob = null; p.file = null; renderPart(p); }
+function markSaved(p) {
+  p.saved = true;
+  renderPart(p);
+  if (pauseResolve) pauseResolve(); // sharing or saving a part is what the queue may be waiting for
+}
+/** Before each new part: drop saved ones if memory is full; if everything held is still unsaved, wait for the user. */
+async function ensureRoom(ctx) {
+  const before = ctx.stage;
+  for (;;) {
+    throwIfStopped();
+    const parts = allParts();
+    const { release, wait } = Q.planRelease(parts.map((p) => ({ ref: p, held: !!p.blob, saved: p.saved })), MAX_HELD);
+    for (const r of release) releasePart(r.ref);
+    if (!wait) { $('pause').hidden = true; if (ctx.stage === 'paused') ctx.stage = before; return; }
+    ctx.stage = 'paused'; $('pause').hidden = false; note('paused: waiting for the user to share or save a part');
+    try { await guard(new Promise((r) => (pauseResolve = r))); } finally { pauseResolve = null; }
+  }
+}
+
+// ------------------------------------------------------------ one video
+function nameParts(item) {
+  const multi = item.parts.length > 1 || item.plannedParts > 1;
+  for (const p of item.parts) {
+    if (p.fixedName) continue;
+    const name = multi ? `${item.base}-part${p.n}.mp4` : `${item.base}-discord.mp4`;
+    if (name !== p.name) { p.name = name; p.file = null; }
+  }
+}
+function addPart(ctx, buf, range) {
+  const item = ctx.item;
+  const p = { item, seq: ++seq, n: item.parts.length + 1, bytes: buf.byteLength, seconds: range.end - range.start,
+    blob: new Blob([buf], { type: 'video/mp4' }), type: 'video/mp4', saved: false, name: '', file: null, fixedName: false, ui: null };
+  item.parts.push(p);
+  nameParts(item);
+  ctx.doneCount++;
+  renderItem(item);
+}
+
+async function encodePart(ctx, range, depth = 0) {
+  await ensureRoom(ctx);
+  let bps = ctx.plan.videoBps;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const buf = await encodeRetry(ctx, range, bps);
+    if (buf.byteLength <= P.HARD_MAX_BYTES) { addPart(ctx, buf, range); return; }
+    note(`part came out ${(buf.byteLength / 1e6).toFixed(1)} MB, too big; asking for less`);
+    bps = P.retryBitrate(bps, AIM_BYTES, buf.byteLength);
+  }
+  // Still over after three tries: cut this piece in two instead.
+  if (range.end - range.start < 6 || depth >= 3) throw new Friendly('toobig');
+  ctx.totalParts++; ctx.item.plannedParts = ctx.totalParts;
+  const mid = (range.start + range.end) / 2;
+  await encodePart(ctx, { start: range.start, end: mid }, depth + 1);
+  await encodePart(ctx, { start: mid, end: range.end }, depth + 1);
+}
+
+async function processItem(item, pos, total) {
+  const ctx = act = { item, pos, total, stage: 'reading', lastMove: Date.now(), lastP: -1, copyFrac: 0, stalled: false, current: null,
+    stallReject: null, skipCopy: null, abandoned: false, copyName: '', doneCount: 0, totalParts: 1, plan: null, info: null, local: null, passStart: 0 };
+  item.state = 'working'; item.error = ''; renderItem(item);
+  item.ui.card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  setOverall(pos / total);
+  $('eta').textContent = '';
+  note(`--- ${item.name} (${P.formatBytes(item.size)}) ---`);
+  try {
+    ctx.local = await guard(prepareFile(ctx, item.file));
+    throwIfStopped();
+    ctx.stage = 'reading'; ctx.lastMove = Date.now();
+    const info = ctx.info = await guard(analyzeSafely(ctx.local));
+    note(`${info.width}x${info.height}, ${info.duration.toFixed(0)}s, ${Math.round(info.fps)} fps, ${info.codec}, audio ${info.audio ? info.audio.codec : 'none'}, decodable ${info.canDecode}`);
+
+    const isMp4 = /\.(mp4|m4v)$/i.test(item.name) || item.file.type === 'video/mp4';
+    if (item.size <= P.HARD_MAX_BYTES && isMp4 && info.codec === 'avc') {
+      // Already under 20 MB and plain H.264 in an MP4: nothing to do but hand it over (kept in memory, so sharing can't fail later).
+      await ensureRoom(ctx);
+      const buf = await guard(timeout(ctx.local.arrayBuffer(), READ_ALL_TIMEOUT));
+      const ext = (item.name.match(/\.[A-Za-z0-9]+$/) || ['.mp4'])[0].toLowerCase();
+      const p = { item, seq: ++seq, n: 1, bytes: buf.byteLength, seconds: info.duration, blob: new Blob([buf], { type: 'video/mp4' }),
+        type: 'video/mp4', saved: false, name: `${item.base}${ext}`, file: null, fixedName: true, ui: null };
+      item.parts.push(p); item.note = 'Already under 20 MB, so it is left as it is.';
+    } else {
+      if (!info.canDecode) throw new Friendly('codec');
+      const plan = ctx.plan = P.makePlan({ duration: info.duration, width: info.width, height: info.height, fps: info.fps, audioBps: info.audio ? P.AUDIO_BPS : 0, aimBytes: AIM_BYTES });
+      plan.videoBps = P.capBitrate(plan.videoBps, plan.width, plan.height, plan.fps);
+      if (plan.parts > Q.MAX_PARTS_PER_VIDEO) throw new Friendly('toolong', { parts: plan.parts, minutes: Math.round(info.duration / 60) });
+      ctx.totalParts = item.plannedParts = plan.parts;
+      item.planText = plan.parts === 1 ? `${plan.shortSide}p` : `${plan.parts} parts, ${plan.shortSide}p`;
+      note(`plan: ${plan.parts} part(s) of ~${plan.partSeconds.toFixed(0)}s, ${plan.width}x${plan.height}@${plan.fps}, ${Math.round(plan.videoBps / 1000)} kbps`);
+      renderItem(item);
+      for (const r of P.splitRanges(info.duration, plan.parts)) await encodePart(ctx, r);
+    }
+    item.state = 'done';
+    note('done');
+  } catch (e) {
+    if (e instanceof Cancelled || stopRequested) { item.state = 'stopped'; note('stopped'); }
+    else { item.state = 'failed'; item.permanent = Q.isPermanent(e); item.error = Q.failureMessage(e); note(`FAILED: ${(e && (e.stack || e.message)) || e}`); console.error(e); }
+  } finally {
+    ctx.abandoned = true; // stops a copy that may still be running
+    removeCopy(ctx.copyName);
+    ctx.local = null; ctx.info = null;
+    renderItem(item);
+  }
+}
+
+// ------------------------------------------------------------ the queue
+async function runQueue(list) {
+  if (running) return;
+  running = true; newRun();
+  setMode();
+  keepAwake();
+  try {
+    for (let i = 0; i < list.length; i++) {
+      if (stopRequested) { for (const it of list.slice(i)) { if (it.state === 'waiting') { it.state = 'stopped'; renderItem(it); } } break; }
+      setHeader(i, list.length);
+      await processItem(list[i], i, list.length);
+      if (!stopRequested && i < list.length - 1) await sleep(list[i].state === 'failed' ? 2500 : 700); // let the hardware codecs settle
+    }
+  } catch (e) {
+    note(`QUEUE ERROR: ${(e && (e.stack || e.message)) || e}`);
+    $('qNote').textContent = 'Something went wrong in the queue. Tap "Copy debug log" and send it to me.';
+  } finally {
+    running = false; act = null; pauseResolve = null; stopRequested = false;
+    releaseAwake();
+    $('pause').hidden = true; $('skipBtn').hidden = true; $('eta').textContent = ''; $('status').textContent = '';
+    setOverall(items.filter((i) => i.state === 'done').length / Math.max(1, items.length));
+    setMode();
+  }
+}
+
+function setHeader(i, n) { $('qTitle').textContent = n > 1 ? `Video ${i + 1} of ${n}` : 'Shrinking your video'; }
+function setMode() {
+  const c = Q.queueCounts(items);
+  $('keepOn').hidden = !running;
+  $('stopBtn').hidden = !running;
+  $('stopBtn').disabled = false; $('stopBtn').textContent = 'Stop';
+  $('retryBtn').hidden = running || c.retryable === 0;
+  $('retryBtn').textContent = `Try the ${c.retryable} unfinished ${c.retryable === 1 ? 'one' : 'ones'} again`;
+  $('againBtn').hidden = running;
+  $('againBtn').classList.toggle('primary', c.retryable === 0); // one main button at a time
+  if (!running) {
+    $('qTitle').textContent = c.unfinished === 0 ? (c.total > 1 ? 'All done' : 'Done')
+      : c.done === 0 ? (c.stopped ? 'Stopped' : "Couldn't finish")
+      : `${c.done} of ${c.total} done`;
+    const parts = allParts().length;
+    if (!$('qNote').textContent.startsWith('Something went wrong')) {
+      $('qNote').textContent = parts ? (c.unfinished ? 'The finished ones are below. Tap Share, then pick Discord. The others say why they stopped.' : 'Tap Share, then pick Discord. Parts are numbered in order.') : '';
+    }
+  }
+}
+
+// ------------------------------------------------------------ results list
+const CAN_SHARE = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] })); } catch { return false; } })();
+
+function createCard(item) {
+  const card = document.createElement('div'); card.className = 'card item';
+  const title = document.createElement('h3');
+  const meta = document.createElement('div'); meta.className = 'mute';
+  const err = document.createElement('p'); err.className = 'err'; err.hidden = true;
+  const partsBox = document.createElement('div');
+  card.append(title, meta, err, partsBox);
+  $('list').append(card);
+  return { card, title, meta, err, partsBox };
+}
+function metaText(item) {
+  const size = `Original ${P.formatBytes(item.size)}`;
+  switch (item.state) {
+    case 'waiting': return `${size} · waiting`;
+    case 'working': return `${size} · working on it${item.planText ? ` · ${item.planText}` : ''}`;
+    case 'done': return `${size} · done${item.planText ? ` · ${item.planText}` : ''}${item.note ? ` · ${item.note}` : ''}`;
+    case 'stopped': return `${size} · not finished`;
+    default: return `${size} · didn't finish`;
+  }
+}
+function renderItem(item) {
+  const ui = (item.ui ||= createCard(item));
+  ui.card.dataset.state = item.state;
+  ui.title.textContent = item.name;
+  ui.meta.textContent = metaText(item);
+  ui.err.hidden = !item.error; ui.err.textContent = item.error || '';
+  item.parts.forEach(renderPart);
+}
+const fileFor = (p) => (p.file ||= new File([p.blob], p.name, { type: p.type }));
+function createPartRow(p) {
+  const row = document.createElement('div'); row.className = 'partrow';
+  const info = document.createElement('div'); info.className = 'mute';
+  const btns = document.createElement('div'); btns.className = 'row';
+  const msg = document.createElement('div'); msg.className = 'mute small left'; msg.hidden = true;
+  if (CAN_SHARE) {
+    const share = document.createElement('button'); share.className = 'primary'; share.textContent = 'Share to Discord';
+    share.onclick = async () => {
+      if (!p.blob) return;
+      try { await navigator.share({ files: [fileFor(p)] }); msg.hidden = true; markSaved(p); }
+      catch (e) { if (!e || e.name !== 'AbortError') { msg.hidden = false; msg.textContent = "Couldn't open the share sheet. Use Save instead."; } }
+    };
+    btns.append(share);
+  }
+  const save = document.createElement('button'); save.textContent = 'Save to phone';
+  save.onclick = () => {
+    if (!p.blob) return;
+    const url = URL.createObjectURL(p.blob);
+    const a = document.createElement('a'); a.href = url; a.download = p.name; a.hidden = true;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    msg.hidden = false; msg.textContent = 'Saved. Look in your Downloads folder.';
+    markSaved(p);
+  };
+  btns.append(save);
+  row.append(info, btns, msg);
+  p.item.ui.partsBox.append(row);
+  return { row, info, btns, msg };
+}
+function renderPart(p) {
+  const ui = (p.ui ||= createPartRow(p)); // buttons are created once and never replaced, so a tap can't be lost to a redraw
+  const multi = p.item.parts.length > 1 || p.item.plannedParts > 1;
+  ui.info.textContent = `${multi ? `Part ${p.n}` : p.fixedName ? 'Left as is' : 'Result'} · ${P.formatBytes(p.bytes)} · ${P.formatDuration(p.seconds)}${p.saved ? ' · done ✓' : ''}`;
+  ui.btns.hidden = !p.blob;
+}
+
+// ------------------------------------------------------------ wiring
+function resetResults() {
+  for (const p of allParts()) { p.blob = null; p.file = null; }
+  items = [];
+  $('list').replaceChildren();
+  $('qNote').textContent = '';
+  $('limitNote').hidden = true;
+}
+
+function startBatch(picked) {
+  resetResults();
+  const { kept, dropped } = Q.limitFiles(picked);
+  const bases = Q.uniqueBases(kept.map((f) => f.name));
+  items = kept.map((file, i) => ({ file, name: file.name, base: bases[i], size: file.size, state: 'waiting', parts: [], plannedParts: 0, error: '', note: '', planText: '', ui: null }));
+  logLines.length = 0;
+  note(`${navigator.userAgent}`);
+  note(`picked ${picked.length} video(s)${dropped ? `, doing the first ${kept.length}` : ''}; held-parts cap ${MAX_HELD}`);
+  items.forEach(renderItem);
+  show('queue');
+  setOverall(0);
+  $('limitNote').hidden = !dropped;
+  $('limitNote').textContent = dropped ? `You picked ${picked.length} videos. Doing the first ${kept.length}; pick the rest afterwards.` : '';
+  runQueue(items);
+}
+
+$('file').addEventListener('change', () => {
+  const picked = [...($('file').files || [])];
+  $('file').setAttribute('accept', 'video/*');
+  if (picked.length && !running) startBatch(picked);
+});
+const isAndroid = /android/i.test(navigator.userAgent);
+function pickVideos() {
+  if (running) return;
+  $('file').value = ''; // so picking the same videos again still counts as a change
+  if (isAndroid) $('file').removeAttribute('accept'); // no filter: Android opens the file manager, which hands files over reliably
+  $('file').click();
+}
+$('filesBtn').onclick = pickVideos;
+
+$('stopBtn').onclick = () => {
+  if (!running || stopRequested) return;
+  stopRequested = true;
+  $('stopBtn').disabled = true; $('stopBtn').textContent = 'Stopping…';
+  note('stop requested');
+  stopFire();
+  const c = act;
+  if (c) { c.abandoned = true; if (c.skipCopy) c.skipCopy(); if (c.current) c.current.cancel().catch(() => {}); }
+  if (pauseResolve) pauseResolve();
+};
+$('skipBtn').onclick = () => { if (act && act.skipCopy) act.skipCopy(); };
+
+$('retryBtn').onclick = () => {
+  if (running) return;
+  const todo = items.filter((i) => i.state !== 'done' && !(i.state === 'failed' && i.permanent));
+  for (const it of todo) {
+    for (const p of it.parts) { p.blob = null; p.file = null; }
+    it.parts = []; it.state = 'waiting'; it.error = ''; it.permanent = false; it.note = ''; it.planText = ''; it.plannedParts = 0;
+    if (it.ui) it.ui.partsBox.replaceChildren();
+    renderItem(it);
+  }
+  $('qNote').textContent = '';
+  runQueue(todo);
+};
+
+let armed = null;
+$('againBtn').onclick = () => { // finished results that were never shared or saved are lost, so ask once
+  const n = unsavedCount();
+  if (n > 0 && !armed) {
+    $('againBtn').textContent = `Tap again to discard ${n} unsaved ${n === 1 ? 'part' : 'parts'}`;
+    armed = setTimeout(() => { armed = null; $('againBtn').textContent = 'Choose more videos'; }, 4000);
+    return;
+  }
+  clearTimeout(armed); armed = null;
+  $('againBtn').textContent = 'Choose more videos';
+  resetResults();
+  show('pick');
+  pickVideos();
+};
+$('logBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText(logLines.join('\n')); $('logBtn').textContent = 'Copied'; } catch { $('logBtn').textContent = 'Could not copy'; }
+  setTimeout(() => ($('logBtn').textContent = 'Copy debug log'), 2500);
+};
+window.addEventListener('pagehide', () => { if (act) removeCopy(act.copyName); });
+cleanStale();
+
+if (!('VideoEncoder' in window) || !('VideoDecoder' in window) || !window.isSecureContext) {
+  $('support').hidden = false;
+  $('support').textContent = "This browser can't shrink videos. Use Safari on iPhone (iOS 16.4+) or Chrome on Android, over https.";
+  $('file').disabled = true; $('filesBtn').disabled = true;
+}
+// Older versions of this tool installed an offline cache; clear it so updates always show.
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+</script>
+</body>
+</html>
