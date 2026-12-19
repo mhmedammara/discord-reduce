@@ -132,12 +132,90 @@ function setProgress(p) {
   $('barFill').style.width = pct + '%';
 }
 
+// ------------------------------------------------------------ private copy of the picked file
+// On Android the picked file is a lazy handle to the phone's content provider (gallery, Google Photos). Reads from it
+// fail at random (NotReadableError / "network error"), and encoding reads the file many times. So the file is read once,
+// in order, with retries and resuming, into the page's private storage, and everything after that reads the copy.
+// Where private storage isn't available (older iPhones) or is full, the original is used.
+const COPY_PREFIX = 'picked-video-';
+const COPY_NAME = `${COPY_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const CHUNK = 4 * 1024 * 1024, READ_TIMEOUT = 20000, STALL_LIMIT = 90000;
+const opfs = async () => { try { return await navigator.storage.getDirectory(); } catch { return null; } };
+let removing = Promise.resolve(); // never write a new copy while the old one is still being deleted
+const removeCopy = () => (removing = removing.then(async () => { try { await (await opfs())?.removeEntry(COPY_NAME); } catch {} }));
+async function cleanStale() { // copies of closed tabs; only ones old enough that no tab can still be using them
+  try {
+    const dir = await opfs();
+    if (!dir || !dir.entries) return;
+    for await (const [name] of dir.entries()) {
+      const made = Number(name.startsWith(COPY_PREFIX) && name.slice(COPY_PREFIX.length).split('-')[0]);
+      if (made && Date.now() - made > 6 * 3600 * 1000) await dir.removeEntry(name).catch(() => {});
+    }
+  } catch {}
+}
+function timeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => (t = setTimeout(() => rej(new DOMException(`no data for ${ms / 1000}s`, 'TimeoutError')), ms)))]).finally(() => clearTimeout(t));
+}
+async function copySlices(file, w, st, onP) {
+  while (st.pos < file.size) {
+    if (cancelled) throw new Cancelled();
+    const end = Math.min(file.size, st.pos + CHUNK);
+    const buf = await timeout(file.slice(st.pos, end).arrayBuffer(), READ_TIMEOUT);
+    await w.write(buf);
+    st.pos = end; st.gain = Date.now(); onP(st.pos / file.size);
+  }
+}
+async function copyStream(file, w, st, onP) { // some phones only hand over long videos as a one-way stream
+  const reader = file.stream().getReader();
+  let seen = 0;
+  try {
+    for (;;) {
+      if (cancelled) throw new Cancelled();
+      const { value, done } = await timeout(reader.read(), READ_TIMEOUT);
+      if (done) break;
+      const start = seen; seen += value.byteLength;
+      if (seen <= st.pos) continue; // catching up to where reading stopped
+      await w.write(start >= st.pos ? value : value.subarray(st.pos - start));
+      st.pos = seen; st.gain = Date.now(); onP(Math.min(1, st.pos / file.size));
+    }
+  } finally { reader.cancel().catch(() => {}); }
+  if (st.pos < file.size) st.short = true; // video is shorter than the phone reported
+}
+async function makeLocalCopy(file, onP) {
+  await removing;
+  let handle, w;
+  try { handle = await (await opfs())?.getFileHandle(COPY_NAME, { create: true }); w = await handle?.createWritable?.(); } catch {}
+  if (!w) { await timeout(file.slice(0, Math.min(file.size, 65536)).arrayBuffer(), READ_TIMEOUT); return file; }
+  const st = { pos: 0, gain: Date.now(), short: false };
+  let fails = 0;
+  try {
+    while (st.pos < file.size && !st.short) {
+      try { await (fails % 3 === 2 && file.stream ? copyStream : copySlices)(file, w, st, onP); }
+      catch (e) {
+        if (e instanceof Cancelled || (e && e.name === 'QuotaExceededError')) throw e;
+        fails++;
+        if (Date.now() - st.gain > STALL_LIMIT) throw e;
+        await sleep(Math.min(1000 * fails, 5000));
+      }
+    }
+    await w.close();
+    const local = await handle.getFile();
+    if (!local.size && file.size) throw new DOMException('the copy came out empty', 'NotReadableError');
+    return local;
+  } catch (e) {
+    await w.abort?.().catch(() => {});
+    await removeCopy();
+    if (e && e.name === 'QuotaExceededError') return file; // not enough space for a copy: read the original
+    throw e;
+  }
+}
+
 // ------------------------------------------------------------ reading the video
 async function analyze(file) {
   for (let attempt = 0; ; attempt++) {
     // Phones hand over picked files lazily; touching the start first avoids a failed first read.
-    try { await file.slice(0, 4096).arrayBuffer(); } catch {}
-    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const input = new Input({ source: new BlobSource(file, { useStreamReader: false }), formats: ALL_FORMATS });
     try {
       const video = await input.getPrimaryVideoTrack();
       if (!video) throw new Friendly('novideo');
@@ -158,7 +236,7 @@ async function analyze(file) {
           if (decodable) audio = { codec: acodec, channels, bitrate };
         }
       } catch {}
-      return { input, file, width, height, duration, fps: stats.averagePacketRate || 30, audio, codec };
+      return { input, file, name: file.name, width, height, duration, fps: stats.averagePacketRate || 30, audio, codec };
     } catch (e) {
       try { input.dispose(); } catch {}
       if (attempt === 0 && !(e instanceof Friendly && e.code !== 'unreadable')) { await sleep(700); continue; }
@@ -269,7 +347,7 @@ async function doRange(range, depth = 0) {
 }
 
 function outName(n) {
-  const base = (info.file.name || 'video').replace(/\.[^.]+$/, '').replace(/[^\w.\- ]+/g, '_').slice(0, 50) || 'video';
+  const base = (info.name || 'video').replace(/\.[^.]+$/, '').replace(/[^\w.\- ]+/g, '_').slice(0, 50) || 'video';
   return plan.parts > 1 || n > 1 ? `${base}-part${n}.mp4` : `${base}-discord.mp4`;
 }
 
@@ -349,6 +427,7 @@ function reset() {
   parts = [];
   try { info && info.input.dispose(); } catch {}
   info = plan = null;
+  removeCopy();
   $('file').value = '';
   $('partsWork').replaceChildren(); $('partsDone').replaceChildren();
 }
@@ -360,12 +439,20 @@ $('file').addEventListener('change', async () => {
   busy = true;
   try {
     reset(); // reset clears the input value, so keep `file` from above
-    info = await analyze(file);
+    cancelled = false;
+    $('workTitle').textContent = 'Getting the video ready…';
+    $('partsWork').replaceChildren(); $('pause').hidden = true; $('eta').textContent = ''; setProgress(0);
+    show('work');
+    keepAwake();
+    const local = await makeLocalCopy(file, setProgress);
+    info = await analyze(local);
+    info.name = file.name;
     const bigEnough = file.size > P.HARD_MAX_BYTES || !['avc', 'h264'].includes(info.codec);
     if (!bigEnough) {
+      const keep = info.file;
       // Already fits and is H.264: no need to touch it.
-      parts = [{ name: file.name, blob: file, bytes: file.size, seconds: info.duration, saved: false }];
-      info.input.dispose(); info = null;
+      parts = [{ name: file.name, blob: keep, bytes: file.size, seconds: info.duration, saved: false }];
+      info.input.dispose(); info = null; // the copy stays until "Do another video"
       $('doneTitle').textContent = 'Already small enough';
       $('doneNote').textContent = 'This one is under 20 MB already, so it was left as it is.';
       renderParts(); show('done');
@@ -380,11 +467,13 @@ $('file').addEventListener('change', async () => {
       : 'In one piece it would look blurry, so it is cut into equal parts. Each part is under 20 MB.';
     $('startBtn').textContent = plan.parts === 1 ? 'Shrink it' : `Shrink into ${plan.parts} parts`;
     show('plan');
-  } catch (e) { showError(e); }
-  finally { busy = false; }
+  } catch (e) { if (e instanceof Cancelled) { reset(); show('pick'); } else showError(e); }
+  finally { busy = false; releaseAwake(); }
 });
 $('startBtn').onclick = () => { if (!busy && plan) run(); };
 $('planBack').onclick = () => { reset(); show('pick'); };
+window.addEventListener('pagehide', () => { if (!busy) removeCopy(); });
+cleanStale();
 $('cancelBtn').onclick = async () => { cancelled = true; if (pauseResolve) pauseResolve(); if (current) await current.cancel(); };
 $('contBtn').onclick = () => { if (pauseResolve) pauseResolve(); };
 $('againBtn').onclick = () => { reset(); show('pick'); };
