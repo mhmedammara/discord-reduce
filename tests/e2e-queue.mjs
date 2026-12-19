@@ -394,14 +394,49 @@ await scenario('Share: if the phone refuses the stored file, one more tap shares
   assert.equal((await btn.textContent()).trim(), 'Shared ✓', 'the button says Shared after sharing');
 });
 
+const rootBase = base.replace(/queue-next\/$/, '');
 await scenario('every page has the same footer, linking to the other page', async (page) => {
   await open(page);
-  assert.equal((await page.textContent('main > p:last-of-type')).replace(/\s+/g, ' ').trim(), 'Single video · Several videos · v2.2.0');
-  const hrefs = await page.$$eval('main > p:last-of-type a', (a) => a.map((x) => x.getAttribute('href')));
-  assert.deepEqual(hrefs, ['../']);
-  await page.goto(base.replace(/queue-next\/$/, ''));
-  assert.match(await page.textContent('p.small:last-of-type'), /^Single video · Several videos · v2\.0\.6$/);
-  assert.equal(await page.getAttribute('p.small:last-of-type a', 'href'), 'queue-next/');
+  assert.equal((await page.textContent('#foot')).trim(), 'Single video · Several videos · v2.3.0');
+  assert.deepEqual(await page.$$eval('#foot a', (a) => a.map((x) => x.getAttribute('href'))), ['../']);
+  await page.goto(rootBase);
+  assert.equal((await page.textContent('#foot')).trim(), 'Single video · Several videos · v2.3.0');
+  assert.deepEqual(await page.$$eval('#foot a', (a) => a.map((x) => x.getAttribute('href'))), ['./queue-next/']);
+});
+
+await scenario('root page = the same page for one video: same look, same flow, one file at a time', async (page) => {
+  await page.goto(rootBase + '?aim=1500000');
+  assert.equal(await page.getAttribute('#file', 'multiple'), null, 'one video at a time');
+  assert.equal(await page.textContent('#filesBtn'), 'Choose a video');
+  assert.match(await page.textContent('#pickTitle'), /Shrink a video for Discord/);
+  assert.equal(await page.title(), 'Shrink a video for Discord');
+  await pick(page, [f('multi.webm')]);
+  await page.waitForSelector('.partrow', { state: 'attached', timeout: 180000 });
+  assert.equal(await page.locator('.partrow').first().isVisible(), false, 'parts are held back until the video is done');
+  await waitIdle(page);
+  assert.equal(await page.locator('.partrow').first().isVisible(), true);
+  assert.match(await title(page), /^Done$/);
+  const saved = [];
+  page.on('download', (d) => saved.push(d.suggestedFilename()));
+  await page.click('#saveAllBtn');
+  await page.waitForTimeout(500 * 5 + 1500);
+  assert.ok(saved.length >= 3 && saved.every((n, i) => /^multi-compressed-part\d+\.mp4$/.test(n)), saved.join(','));
+  assert.equal(await page.textContent('#againBtn'), 'Choose another video');
+});
+
+await scenario('root page: a video already under 20 MB is passed through, a bad file says why and offers Try again', async (page) => {
+  await page.goto(rootBase);
+  await pick(page, [f('pass.mp4')]);
+  await waitIdle(page, 60000);
+  assert.deepEqual((await cards(page)).map((x) => x.state), ['done']);
+  await page.click('#againBtn');
+  await page.click('#againBtn').catch(() => {});
+  await page.goto(rootBase);
+  await pick(page, [f('bad.mp4')]);
+  await waitIdle(page, 60000);
+  const c = await cards(page);
+  assert.equal(c[0].state, 'failed');
+  assert.ok(c[0].err.length > 10);
 });
 
 await browser.close();

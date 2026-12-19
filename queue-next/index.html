@@ -45,20 +45,20 @@
   input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
 </style>
 </head>
-<body>
+<body data-mode="several" data-root="../">
 <main>
 
 <section id="s-pick">
-  <h1 tabindex="-1">Shrink videos for Discord</h1>
+  <h1 tabindex="-1" id="pickTitle">Shrink videos for Discord</h1>
   <p class="mute">Makes videos fit Discord's free <b>20 MB</b> limit. Long ones are cut into parts so they stay sharp.</p>
   <ol class="steps">
-    <li>Pick up to 10 videos</li>
-    <li>They're shrunk one after another, right here on your phone</li>
-    <li>When they're all done, save everything in one tap, or share each one to Discord</li>
+    <li id="step1">Pick up to 10 videos</li>
+    <li id="step2">They're shrunk one after another, right here on your phone</li>
+    <li id="step3">When they're all done, save everything in one tap, or share each one to Discord</li>
   </ol>
   <button class="primary" id="filesBtn">Choose videos</button>
   <input id="file" type="file" accept="video/*" multiple tabindex="-1" aria-hidden="true">
-  <p class="mute small">Private: nothing leaves your phone. Each video can be up to about 30 minutes.</p>
+  <p class="mute small" id="pickNote">Private: nothing leaves your phone. Each video can be up to about 30 minutes.</p>
   <p class="mute" id="support" hidden></p>
 </section>
 
@@ -84,7 +84,7 @@
   <div style="text-align:center"><button class="link" id="logBtn">Copy debug log</button></div>
 </section>
 
-<p class="mute small" style="margin-top:28px;opacity:.7"><a href="../">Single video</a> · Several videos · v2.2.0</p>
+<p class="mute small" id="foot" style="margin-top:28px;opacity:.7"></p>
 </main>
 
 <script type="importmap">{"imports":{"mediabunny":"../vendor/mediabunny.min.mjs"}}</script>
@@ -102,6 +102,26 @@ const params = new URLSearchParams(location.search);
 const MAX_HELD = Math.min(8, Math.max(2, Number(params.get('maxheld')) || Q.MAX_HELD));
 const AIM_BYTES = Math.min(P.AIM_BYTES, Math.max(500_000, Number(params.get('aim')) || P.AIM_BYTES));
 
+// One page, two modes: "several" (queue-next/) and "single" (the root page, made from this file by tools/make-single.mjs).
+const SINGLE = document.body.dataset.mode === 'single';
+const ROOT = document.body.dataset.root || '../';
+const VERSION = '2.3.0';
+const AGAIN = SINGLE ? 'Choose another video' : 'Choose more videos';
+{
+  const link = (href, text) => `<a href="${href}">${text}</a>`;
+  $('foot').innerHTML = `${SINGLE ? 'Single video' : link(ROOT, 'Single video')} · ${SINGLE ? link(ROOT + 'queue-next/', 'Several videos') : 'Several videos'} · v${VERSION}`;
+  if (SINGLE) {
+    document.title = 'Shrink a video for Discord';
+    $('pickTitle').textContent = 'Shrink a video for Discord';
+    $('step1').textContent = 'Pick a video';
+    $('step2').textContent = 'It is shrunk right here on your phone (a long one is cut into parts so it stays sharp)';
+    $('step3').textContent = 'Save it, or share it to Discord';
+    $('filesBtn').textContent = 'Choose a video';
+    $('pickNote').textContent = 'Private: nothing leaves your phone. A video can be up to about 30 minutes.';
+    $('file').removeAttribute('multiple');
+    $('againBtn').textContent = AGAIN;
+  }
+}
 const FORCE_MEMORY = params.get('results') === 'memory'; // test only: skip disk-backed results
 const READ_TIMEOUT = 20000, WRITE_TIMEOUT = 30000, COPY_STALL_LIMIT = 90000;
 const ANALYZE_TIMEOUT = 90000, INIT_TIMEOUT = 60000, READ_ALL_TIMEOUT = 60000, ENCODE_STALL_SECONDS = 45;
@@ -642,7 +662,7 @@ function setMode() {
   $('stopBtn').hidden = !running;
   $('stopBtn').disabled = false; $('stopBtn').textContent = 'Stop';
   $('retryBtn').hidden = running || c.retryable === 0;
-  $('retryBtn').textContent = `Try the ${c.retryable} unfinished ${c.retryable === 1 ? 'one' : 'ones'} again`;
+  $('retryBtn').textContent = SINGLE ? 'Try again' : `Try the ${c.retryable} unfinished ${c.retryable === 1 ? 'one' : 'ones'} again`;
   $('againBtn').hidden = running;
   $('againBtn').classList.toggle('primary', c.retryable === 0 && files.length === 0); // one main button at a time
   buildAllBox(running ? [] : files);
@@ -783,7 +803,7 @@ function resetResults() {
 
 function startBatch(picked) {
   resetResults();
-  const { kept, dropped } = Q.limitFiles(picked);
+  const { kept, dropped } = Q.limitFiles(picked, SINGLE ? 1 : Q.MAX_VIDEOS);
   const bases = Q.uniqueBases(kept.map((f) => f.name));
   items = kept.map((file, i) => ({ file, name: file.name, base: bases[i], size: file.size, state: 'waiting', parts: [], plannedParts: 0, error: '', note: '', planText: '', ui: null }));
   logLines.length = 0;
@@ -841,11 +861,11 @@ $('againBtn').onclick = () => { // finished results that were never shared or sa
   const n = unsavedCount();
   if (n > 0 && !armed) {
     $('againBtn').textContent = `Tap again to discard ${n} unsaved ${n === 1 ? 'part' : 'parts'}`;
-    armed = setTimeout(() => { armed = null; $('againBtn').textContent = 'Choose more videos'; }, 4000);
+    armed = setTimeout(() => { armed = null; $('againBtn').textContent = AGAIN; }, 4000);
     return;
   }
   clearTimeout(armed); armed = null;
-  $('againBtn').textContent = 'Choose more videos';
+  $('againBtn').textContent = AGAIN;
   resetResults();
   show('pick');
   pickVideos();

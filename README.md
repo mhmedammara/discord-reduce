@@ -2,16 +2,19 @@
 
 One web page that makes a video fit Discord's **20 MB** limit, entirely on your phone. Nothing is uploaded.
 
-1. Open the page, tap **Choose a video** (one at a time).
-2. It shows the plan: one video, or several equal parts if one piece would look blurry.
-3. Tap the button and keep the screen on until it finishes.
-4. Tap **Share** (pick Discord) or **Save** on each part.
+The root page (one video) and `/queue-next/` (up to 10 videos) are **the same page** (`queue-next/index.html`); the root `index.html` is generated from it by `node tools/make-single.mjs` (a unit test fails if it is out of date), so they always look and behave the same.
 
-## Several videos at once: `/queue/` (tested on a phone) and `/queue-next/` (new, untested on a phone)
+1. Open the page, tap **Choose a video**.
+2. Keep the screen on until it finishes. A long video is cut into equal parts so it stays sharp.
+3. Results appear only when everything is done. Tap **Share** (pick Discord) or **Save** on each, or **Save all**.
+
+The previous single-video page is kept on the branch `v1`.
+
+## Several videos at once: `/queue-next/` (and the older `/queue/`)
 
 `/queue/` is the version that has been tried on a real phone and is left untouched. `/queue-next/` adds: results kept on disk and shown only when everything is done, Save all, `-compressed` file names, a free-space check. The tables below describe `/queue-next/` (the old one shows results one by one and pauses at 4 unsaved parts).
 
-`https://<site>/queue/` takes up to **10 videos** and shrinks them **one after another**, never in parallel (a phone has one or two hardware video encoders and little memory, so parallel work is what crashes it). The single-video page at the root is unchanged and stays the stable version; the branch `v1` is a snapshot of it.
+`https://<site>/queue/` takes up to **10 videos** and shrinks them **one after another**, never in parallel (a phone has one or two hardware video encoders and little memory, so parallel work is what crashes it). 
 
 Limits, and why:
 
