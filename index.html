@@ -26,6 +26,13 @@
   .warn { border-left:4px solid #faa61a; }
   .ok { color:var(--ok); }
   pre { white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--mute); max-height:200px; overflow:auto; }
+  .small { font-size:13px; text-align:center; }
+  .steps { margin:16px 0 20px; padding-left:22px; } .steps li { margin:6px 0; }
+  .link { background:none; width:auto; display:inline-block; padding:10px 4px; color:var(--mute); font-weight:400; font-size:14px; text-decoration:underline; }
+  details { margin:10px 0; } summary { color:var(--mute); padding:8px 0; }
+  .part h3 { margin:0; font-size:17px; } .part .mute { margin-top:2px; }
+  button:focus-visible, summary:focus-visible, h1:focus-visible, h2:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+  h1:focus, h2:focus { outline:none; }
   [hidden] { display:none !important; }
   input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
 </style>
@@ -34,28 +41,32 @@
 <main>
 
 <section id="s-pick">
-  <h1>Shrink video for Discord</h1>
-  <p class="mute">One video at a time, made to fit <b>20 MB</b>. If it can't stay sharp in one piece, it's cut into parts. Everything happens on your phone; nothing is uploaded.</p>
-  <label class="btn primary" for="file" style="margin-top:20px">Choose a video</label>
-  <input id="file" type="file" accept="video/*">
-  <button id="filesBtn">Choose from Files instead</button>
-  <p class="mute">On Android, if the first button fails with "network error", use this one and pick the video from Downloads, Movies or Camera.</p>
+  <h1 tabindex="-1">Shrink video for Discord</h1>
+  <p class="mute">Makes any video fit Discord's free <b>20 MB</b> limit. Long videos are cut into parts so they stay sharp.</p>
+  <ol class="steps">
+    <li>Pick a video</li>
+    <li>It's shrunk right here on your phone</li>
+    <li>Share each part straight to Discord</li>
+  </ol>
+  <button class="primary" id="filesBtn">Choose a video</button>
+  <input id="file" type="file" accept="video/*" tabindex="-1" aria-hidden="true">
+  <p class="mute small">Private: the video never leaves your phone.</p>
   <p class="mute" id="support" hidden></p>
 </section>
 
 <section id="s-plan" hidden>
   <h2 id="planTitle"></h2>
-  <div class="card"><p id="planInfo"></p><p class="mute" id="planNote"></p></div>
+  <div class="card"><p id="planInfo" style="white-space:pre-line"></p><p class="mute" id="planNote"></p></div>
   <button class="primary" id="startBtn">Start</button>
   <button id="planBack">Pick another video</button>
 </section>
 
 <section id="s-work" hidden>
   <h2 id="workTitle">Working…</h2>
-  <div class="bar"><div id="barFill"></div></div>
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><div id="barFill"></div></div>
   <p class="mute"><span id="pct">0%</span> · <span id="eta"></span></p>
-  <p class="mute" id="status"></p>
-  <div class="card warn"><b>Keep this screen on and this page open.</b> If the phone locks or you switch apps, it can stop.</div>
+  <p class="mute" id="status" aria-live="polite"></p>
+  <div class="card warn"><b>Keep this screen on.</b> If the phone locks or you switch apps, it can stop.</div>
   <div id="partsWork"></div>
   <div id="pause" class="card" hidden>
     <p><b>Save these parts first.</b> Phones have limited memory, so I'm waiting until the parts below are saved or shared.</p>
@@ -63,7 +74,7 @@
   </div>
   <button id="skipBtn" class="primary" hidden>Skip copying, use the original</button>
   <button id="cancelBtn">Cancel</button>
-  <button id="logBtn">Copy log (for debugging)</button>
+  <div style="text-align:center"><button class="link" id="logBtn">Copy debug log</button></div>
 </section>
 
 <section id="s-done" hidden>
@@ -76,13 +87,13 @@
 <section id="s-error" hidden>
   <h2 id="errTitle">Something went wrong</h2>
   <p id="errMsg"></p>
-  <pre id="errDetail"></pre>
-  <button id="errFiles" class="primary" hidden>Choose from Files instead</button>
-  <button id="errCopy">Copy details</button>
-  <button class="primary" id="errBack">Start over</button>
+  <details><summary>Technical details</summary><pre id="errDetail"></pre></details>
+  <button id="errFiles" class="primary" hidden>Pick it from Files instead</button>
+  <button id="errBack">Start over</button>
+  <div style="text-align:center"><button class="link" id="errCopy">Copy details</button></div>
 </section>
 
-<p class="mute" style="text-align:center;margin-top:24px">v2.0.4</p>
+<p class="mute small" style="margin-top:28px;opacity:.6">v2.0.6</p>
 </main>
 
 <script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
@@ -116,6 +127,8 @@ const urls = new Set();
 function show(name) {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== 's-' + name;
   window.scrollTo(0, 0);
+  const h = document.querySelector(`#s-${name} h1, #s-${name} h2`);
+  if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
 }
 function showError(e) {
   console.error(e);
@@ -143,7 +156,9 @@ let stage = '', lastP = -1, lastMove = Date.now(), stalled = false;
 setInterval(() => {
   if (!busy) { $('status').textContent = ''; return; }
   const quiet = Math.floor((Date.now() - lastMove) / 1000);
-  $('status').textContent = stage + (quiet >= 5 ? ` · no change for ${quiet}s` : '');
+  const label = stage.startsWith('copying') ? 'Copying the video to the phone…' : stage.startsWith('reading') ? 'Reading the video…'
+    : stage === 'encoding' ? (totalParts > 1 ? `Shrinking part ${Math.min(doneCount + 1, totalParts)} of ${totalParts}` : 'Shrinking the video') : '';
+  $('status').textContent = label + (quiet >= 5 && label ? ` · no change for ${quiet}s` : '');
   $('skipBtn').hidden = !(stage.startsWith('copying') && quiet >= 8 && skipCopy);
   if (stage.startsWith('copying') && quiet >= 25 && skipCopy) { note('copy stalled for 25s'); skipCopy(); }
   if (stage === 'encoding' && current && quiet > 45 && !stalled) { // the phone's encoder has stopped answering: restart the pass
@@ -155,6 +170,7 @@ setInterval(() => {
 function setProgress(p) {
   if (Math.abs(p - lastP) > 0.0005) { lastP = p; lastMove = Date.now(); }
   const pct = Math.max(0, Math.min(100, Math.round(p * 100)));
+  $('barFill').parentNode.setAttribute('aria-valuenow', pct);
   $('pct').textContent = pct + '%';
   $('barFill').style.width = pct + '%';
 }
@@ -385,7 +401,7 @@ async function doRange(range, depth = 0) {
       doneCount++;
       setProgress(doneCount / totalParts);
       const n = parts.length + 1;
-      parts.push({ name: outName(n), blob: new Blob([buf], { type: 'video/mp4' }), bytes: buf.byteLength, seconds: range.end - range.start, saved: false });
+      parts.push({ label: `Part ${n}`, name: outName(n), blob: new Blob([buf], { type: 'video/mp4' }), bytes: buf.byteLength, seconds: range.end - range.start, saved: false });
       renderParts();
       return;
     }
@@ -426,12 +442,12 @@ function blobUrl(blob) { const u = URL.createObjectURL(blob); urls.add(u); retur
 function partCard(p) {
   const card = document.createElement('div');
   card.className = 'card';
-  const t = document.createElement('div');
-  t.textContent = p.name;
-  t.style.fontWeight = '600';
+  card.classList.add('part');
+  const t = document.createElement('h3');
+  t.textContent = p.label || p.name;
   const m = document.createElement('div');
   m.className = 'mute';
-  m.textContent = `${P.formatBytes(p.bytes)} · ${P.formatDuration(p.seconds)}` + (p.saved ? ' · saved ✓' : '');
+  m.textContent = `${P.formatBytes(p.bytes)} · ${P.formatDuration(p.seconds)}` + (p.saved ? ' · done ✓' : '');
   card.append(t, m);
   if (p.blob) {
     const row = document.createElement('div');
@@ -440,7 +456,7 @@ function partCard(p) {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       const share = document.createElement('button');
       share.className = 'primary';
-      share.textContent = 'Share';
+      share.textContent = 'Share to Discord';
       share.onclick = async () => {
         try { await navigator.share({ files: [file] }); p.saved = true; renderParts(); }
         catch (e) { if (e && e.name !== 'AbortError') alert("Couldn't open the share sheet. Use Save instead."); }
@@ -448,7 +464,7 @@ function partCard(p) {
       row.append(share);
     }
     const save = document.createElement('button');
-    save.textContent = 'Save';
+    save.textContent = 'Save to phone';
     save.onclick = () => {
       const a = document.createElement('a');
       a.href = blobUrl(p.blob); a.download = p.name;
@@ -470,7 +486,7 @@ function renderParts() {
 }
 function finish() {
   $('doneTitle').textContent = parts.length > 1 ? `Done: ${parts.length} parts` : 'Done';
-  $('doneNote').textContent = parts.length > 1 ? 'Send them in order. Each one is under 20 MB.' : 'Under 20 MB, ready for Discord.';
+  $('doneNote').textContent = parts.length > 1 ? 'Send them in order. Each one is under 20 MB. Tap Share, then pick Discord.' : 'Under 20 MB. Tap Share, then pick Discord.';
   renderParts();
   show('done');
 }
@@ -518,7 +534,7 @@ $('file').addEventListener('change', async () => {
     plan = P.makePlan({ duration: info.duration, width: info.width, height: info.height, fps: info.fps, audioBps: info.audio ? P.AUDIO_BPS : 0 });
     const side = plan.shortSide;
     $('planTitle').textContent = plan.parts === 1 ? 'One video' : `${plan.parts} parts`;
-    $('planInfo').textContent = `${P.formatDuration(info.duration)} · ${P.formatBytes(file.size)} → ` +
+    $('planInfo').textContent = `${file.name}\n${P.formatDuration(info.duration)} · ${P.formatBytes(file.size)} → ` +
       (plan.parts === 1 ? `one video, ${side}p.` : `${plan.parts} videos of about ${P.formatDuration(plan.partSeconds)} each, ${side}p.`);
     $('planNote').textContent = plan.parts === 1 ? 'It fits in one piece and stays sharp.'
       : 'In one piece it would look blurry, so it is cut into equal parts. Each part is under 20 MB.';
@@ -538,28 +554,22 @@ $('againBtn').onclick = () => { reset(); show('pick'); };
 $('logBtn').onclick = async () => {
   try { await navigator.clipboard.writeText(navigator.userAgent + '\n' + logLines.join('\n')); $('logBtn').textContent = 'Copied'; } catch { $('logBtn').textContent = 'Could not copy'; }
 };
-function pickFromFiles() { // no accept filter: Android opens the plain file manager instead of the gallery picker
-  $('file').removeAttribute('accept');
+const isAndroid = /android/i.test(navigator.userAgent);
+function pickVideo() { // Android: no accept filter, so it opens the file manager (the gallery picker often fails to hand over the file)
+  if (isAndroid) $('file').removeAttribute('accept');
   $('file').click();
 }
-$('filesBtn').onclick = pickFromFiles;
-$('errFiles').onclick = pickFromFiles;
+$('filesBtn').onclick = pickVideo;
+$('errFiles').onclick = pickVideo;
 $('errBack').onclick = () => { reset(); show('pick'); };
 $('errCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('errDetail').textContent); $('errCopy').textContent = 'Copied'; } catch { $('errCopy').textContent = 'Select the text above and copy it'; }
 };
 
-if (/android/i.test(navigator.userAgent)) { // the file manager reads reliably; the gallery picker often doesn't
-  const l = document.querySelector('label[for=file]');
-  l.classList.remove('primary'); l.textContent = 'Choose from gallery (may fail)';
-  $('filesBtn').classList.add('primary'); $('filesBtn').textContent = 'Choose a video';
-  l.parentNode.insertBefore($('filesBtn'), l);
-  const note = document.querySelector('#s-pick p.mute:last-of-type'); if (note) note.hidden = true;
-}
 if (!('VideoEncoder' in window) || !('VideoDecoder' in window) || !window.isSecureContext) {
   $('support').hidden = false;
   $('support').textContent = "This browser can't shrink videos. Use Safari on iPhone (iOS 16.4+) or Chrome on Android, over https.";
-  $('file').disabled = true;
+  $('file').disabled = true; $('filesBtn').disabled = true;
 }
 // Older versions of this tool installed an offline cache; clear it so updates always show.
 if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
