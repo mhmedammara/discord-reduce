@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as Q from '../queue/queue.mjs';
+import * as Q from '../queue-next/queue.mjs';
 import * as P from '../plan.mjs';
 
 test('at most 10 videos per batch, first ones kept', () => {
@@ -80,4 +80,20 @@ test('a 30 minute HD video is allowed, 90 minutes is not', () => {
 test('bitrate cap only lowers, never raises', () => {
   assert.equal(P.capBitrate(1_000_000, 1280, 720, 30), 1_000_000);
   assert.equal(P.capBitrate(20_000_000, 1280, 720, 30), Math.round(0.2 * 1280 * 720 * 30));
+});
+
+test('resultName always says compressed, parts are numbered', () => {
+  assert.equal(Q.resultName('clip', 1, false), 'clip-compressed.mp4');
+  assert.equal(Q.resultName('clip', 2, true), 'clip-compressed-part2.mp4');
+});
+test('groupsOf splits into Discord-sized batches', () => {
+  assert.deepEqual(Q.groupsOf([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.equal(Q.groupsOf(Array.from({ length: 23 })).length, 3);
+  assert.deepEqual(Q.groupsOf([]), []);
+});
+test('hasRoom needs the safety margin, unknown space is fine', () => {
+  assert.equal(Q.hasRoom(1e9, 1e9 - 10e6), false);
+  assert.equal(Q.hasRoom(1e9, 1e9 - 200e6), true);
+  assert.equal(Q.hasRoom(undefined, undefined), true);
+  assert.ok(Q.failureMessage({ code: 'nospace' }).includes('storage'));
 });

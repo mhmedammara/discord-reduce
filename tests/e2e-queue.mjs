@@ -32,7 +32,7 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(p).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const base = `http://localhost:${server.address().port}/queue/`;
+const base = `http://localhost:${server.address().port}/${process.env.QUEUE_DIR || 'queue-next'}/`;
 
 // ---------------------------------------------------------------- fixtures
 function ffmpeg(...a) {
@@ -96,6 +96,12 @@ function autoSave(page) {
   return () => { stop = true; };
 }
 
+const opfsNames = (page) => page.evaluate(async () => { const out = []; for await (const [n] of (await navigator.storage.getDirectory()).entries()) out.push(n); return out; });
+const mockShare = (page) => page.addInitScript(() => {
+  navigator.canShare = () => true;
+  navigator.share = async (d) => { (window.__shared ||= []).push(d.files.map((x) => `${x.name}:${x.size}`)); };
+});
+
 // ---------------------------------------------------------------- scenarios
 await scenario('mixed batch: good, same names, unreadable, already-small H.264; retry keeps working', async (page) => {
   await open(page);
@@ -113,7 +119,7 @@ await scenario('mixed batch: good, same names, unreadable, already-small H.264; 
   const saves = page.locator('.partrow button:has-text("Save to phone")');
   for (let i = 0; i < (await saves.count()); i++) await saves.nth(i).click();
   await page.waitForTimeout(800);
-  assert.deepEqual(saved.sort(), ['clip-2-discord.mp4', 'clip-discord.mp4', 'pass.mp4']);
+  assert.deepEqual(saved.sort(), ['clip-2-compressed.mp4', 'clip-compressed.mp4', 'pass.mp4']);
   assert.equal(await page.isVisible('#retryBtn'), true);
   assert.match(await page.textContent('#retryBtn'), /Try the 1 unfinished one again/);
   await page.click('#retryBtn');
@@ -127,7 +133,7 @@ await scenario('memory cap: waits for Share, then carries on; shared parts are n
     navigator.canShare = () => true;
     navigator.share = async (d) => { (window.__shared ||= []).push(d.files.map((x) => `${x.name}:${x.size}`)); };
   });
-  await open(page, '?maxheld=2');
+  await open(page, '?maxheld=2&results=memory');
   await pick(page, [f('a', 'clip.webm'), f('b', 'clip.webm'), f('c.webm')]);
   await page.waitForSelector('#pause:not([hidden])', { timeout: 120000 });
   let c = await cards(page);
@@ -142,14 +148,14 @@ await scenario('memory cap: waits for Share, then carries on; shared parts are n
   assert.match(c[0].parts[0].text, /done ✓/);
   const shared = await page.evaluate(() => window.__shared);
   assert.equal(shared.length, 1);
-  assert.match(shared[0][0], /^clip-discord\.mp4:[1-9]\d+$/);
+  assert.match(shared[0][0], /^clip-compressed\.mp4:[1-9]\d+$/);
   assert.match(await title(page), /All done/);
 });
 
 await scenario('multi-part video: parts numbered; Stop keeps finished parts; Retry finishes everything', async (page) => {
   await open(page, '?aim=1500000');
   await pick(page, [f('multi.webm'), f('c.webm')]);
-  await page.waitForSelector('.item:nth-child(1) .partrow', { timeout: 180000 });
+  await page.waitForSelector('.item:nth-child(1) .partrow', { state: 'attached', timeout: 180000 });
   await page.click('#stopBtn');
   await waitIdle(page, 60000);
   let c = await cards(page);
@@ -169,7 +175,7 @@ await scenario('multi-part video: parts numbered; Stop keeps finished parts; Ret
 });
 
 await scenario('limit: only the first 10 of 11 videos are done, and the page says so', async (page) => {
-  await open(page, '?maxheld=3');
+  await open(page, '?maxheld=3&results=memory');
   const stop = autoSave(page);
   await pick(page, Array.from({ length: 11 }, (_, i) => f(`t${i + 1}.webm`)));
   await waitIdle(page, 400000);
@@ -204,7 +210,7 @@ await scenario('too long: skipped with a reason, not offered for retry, the rest
   assert.match(c[0].err, /Too long: this would need \d+ parts \(the limit is 12/);
   assert.equal(await page.isHidden('#retryBtn'), true, 'retrying a too-long video would fail the same way');
   assert.match(await title(page), /1 of 2 done/);
-  assert.equal(await page.evaluate(() => document.querySelector('#againBtn').classList.contains('primary')), true);
+  assert.equal(await page.evaluate(() => document.querySelector('#againBtn').classList.contains('primary')), false, 'the result is the main thing to tap, not Choose more');
 });
 
 // The first encoder that sees a frame is mediabunny's capability probe, so "the real encoder" is the first one fed 4+ frames.
@@ -278,7 +284,7 @@ await scenario('flaky reads from the phone (NotReadableError) are retried and re
 });
 
 await scenario('Stop while waiting for the user ends cleanly and keeps what is finished', async (page) => {
-  await open(page, '?maxheld=2');
+  await open(page, '?maxheld=2&results=memory');
   await pick(page, [f('a', 'clip.webm'), f('b', 'clip.webm'), f('c.webm')]);
   await page.waitForSelector('#pause:not([hidden])', { timeout: 120000 });
   await page.click('#stopBtn');
@@ -301,6 +307,74 @@ await scenario('"Choose more videos" asks before discarding unsaved parts, then 
   await waitIdle(page);
   const c = await cards(page);
   assert.deepEqual(c.map((x) => `${x.name}:${x.state}`), ['t1.webm:done']);
+});
+
+await scenario('results appear only when everything is done; Share all sends every file, named "-compressed"', async (page) => {
+  await mockShare(page);
+  await open(page, '?aim=1500000');
+  await pick(page, [f('multi.webm'), f('c.webm')]);
+  await page.waitForSelector('.item:nth-child(1) .partrow', { state: 'attached', timeout: 180000 });
+  assert.equal(await page.locator('.partrow').first().isVisible(), false, 'no result row while the queue runs');
+  assert.equal(await page.isHidden('#allBox'), true);
+  assert.match(await page.textContent('#qNote'), /when all of them are done/);
+  assert.ok((await opfsNames(page)).some((n) => n.startsWith('result-')), 'finished parts are kept as files on disk');
+  await waitIdle(page);
+  assert.equal(await page.locator('.partrow').first().isVisible(), true, 'rows appear at the end');
+  assert.equal(await page.isVisible('#allBox'), true);
+  const c = await cards(page);
+  const total = c.reduce((n, x) => n + x.parts.length, 0);
+  assert.ok(total >= 3);
+  assert.equal((await opfsNames(page)).filter((n) => n.startsWith('result-')).length, total, 'one file on disk per part');
+  assert.match(await page.textContent('#allTitle'), new RegExp(`^${total} files ready`));
+  await page.click('#shareBtns button');
+  const shared = await page.evaluate(() => window.__shared);
+  assert.equal(shared.length, 1);
+  assert.equal(shared[0].length, total);
+  assert.ok(shared[0].every((x) => /-compressed(-part\d+)?\.mp4:[1-9]\d+$/.test(x)), shared[0].join(', '));
+  assert.ok(shared[0][0].startsWith('multi-compressed-part1.mp4'));
+  assert.equal((await page.$$eval('.partrow', (r) => r.filter((x) => /done ✓/.test(x.textContent)).length)), total, 'all marked as shared');
+  // Choose more: results leave the disk.
+  await page.click('#againBtn'); // armed? everything saved, so goes straight to the chooser
+  await page.waitForTimeout(800);
+  assert.equal((await opfsNames(page)).filter((n) => n.startsWith('result-')).length, 0, 'disk is cleaned when starting over');
+});
+
+await scenario('Save all downloads every file with its -compressed name', async (page) => {
+  await open(page);
+  const saved = [];
+  page.on('download', (d) => saved.push(d.suggestedFilename()));
+  await pick(page, [f('a', 'clip.webm'), f('c.webm')]);
+  await waitIdle(page);
+  await page.click('#saveAllBtn');
+  await page.waitForTimeout(2500);
+  assert.deepEqual(saved.sort(), ['c-compressed.mp4', 'clip-compressed.mp4']);
+});
+
+await scenario('almost no storage left: the video fails with a clear reason and can be retried', async (page) => {
+  await page.addInitScript(() => { const e = navigator.storage.estimate.bind(navigator.storage); navigator.storage.estimate = async () => ({ quota: 1e9, usage: 1e9 - 1e6 }); });
+  await open(page);
+  await pick(page, [f('c.webm')]);
+  await waitIdle(page, 60000);
+  const c = await cards(page);
+  assert.equal(c[0].state, 'failed');
+  assert.match(c[0].err, /out of storage/);
+  assert.equal(await page.isVisible('#retryBtn'), true);
+});
+
+await scenario('files left by closed tabs are removed, files of open tabs are not', async (page) => {
+  await open(page);
+  await page.evaluate(async () => {
+    navigator.locks.request('dr-tab-live1', () => new Promise(() => {}));
+    const dir = await navigator.storage.getDirectory();
+    for (const n of [`result-tdead1-${Date.now()}-1`, `picked-video-tdead1-${Date.now()}-2`, `result-tlive1-${Date.now()}-3`, `picked-video-${Date.now() - 7 * 3600e3}-4`]) {
+      const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); await w.write(new Uint8Array(10)); await w.close();
+    }
+  });
+  const p2 = await page.context().newPage();
+  await p2.goto(base);
+  await p2.waitForTimeout(1500);
+  const names = (await opfsNames(p2)).filter((n) => !n.startsWith('picked-video-t' + 'x'));
+  assert.deepEqual(names.filter((n) => /tdead1|tlive1|picked-video-\d/.test(n)).map((n) => n.replace(/-\d{10,}.*/, '')), ['result-tlive1']);
 });
 
 await browser.close();

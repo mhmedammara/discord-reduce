@@ -7,7 +7,9 @@ One web page that makes a video fit Discord's **20 MB** limit, entirely on your 
 3. Tap the button and keep the screen on until it finishes.
 4. Tap **Share** (pick Discord) or **Save** on each part.
 
-## Several videos at once: `/queue/` (beta)
+## Several videos at once: `/queue/` (tested on a phone) and `/queue-next/` (new, untested on a phone)
+
+`/queue/` is the version that has been tried on a real phone and is left untouched. `/queue-next/` adds: results kept on disk and shown only when everything is done, Share all / Save all, `-compressed` file names, a free-space check. The tables below describe `/queue-next/` (the old one shows results one by one and pauses at 4 unsaved parts).
 
 `https://<site>/queue/` takes up to **10 videos** and shrinks them **one after another**, never in parallel (a phone has one or two hardware video encoders and little memory, so parallel work is what crashes it). The single-video page at the root is unchanged and stays the stable version; the branch `v1` is a snapshot of it.
 
@@ -17,7 +19,9 @@ Limits, and why:
 | --- | --- |
 | 10 videos per batch | Discord allows 10 files per message; longer queues mean the screen must stay on for longer. Extra videos are ignored with a notice. |
 | 12 parts per video (about 30 minutes of HD) | Longer videos would need an hour of work and dozens of files. They are skipped with a reason ("trim it first"). |
-| 4 finished parts in memory | Each part is under 20 MB. When 4 are held and none is shared or saved, the queue pauses; tapping **Share** or **Save** on one resumes it by itself. Shared/saved parts are dropped from memory only when room is needed. |
+| Results wait on disk, not in memory | Each finished part is written to the page's private storage, so any number can wait without using memory. Nothing is shown until **all** videos are done (so nobody leaves to share video 1 while the rest is still running); then one tap shares everything (**Share all**, in groups of 10, Discord's limit) or saves everything (**Save all**). Files are named `<name>-compressed.mp4` / `<name>-compressed-part2.mp4`; a video already under 20 MB is left as is, with its own name. |
+| Free space check | Before every part there must be 60 MB free; otherwise that video stops with "out of storage" and can be retried. |
+| Fallback without disk (old iPhones) | Parts are kept in memory (max 4) and shown as they finish; when 4 are unsaved, the queue pauses until one is shared or saved. |
 
 What keeps one bad video from breaking the rest:
 
@@ -27,13 +31,13 @@ What keeps one bad video from breaking the rest:
 - Each encoded part is opened and checked (has video, and the picture is not cut short) before it is kept, so a phone encoder that quietly produces nothing becomes a retry, not a broken file.
 - "Choose more videos" asks before throwing away parts you have not shared or saved.
 
-Tests: `node --test tests/*.test.mjs` (rules) and `node tests/e2e-queue.mjs` (drives a phone-sized Chromium through mixed batches, the memory pause, Stop and Retry, the 10-video limit, and simulated hung copies, silent and hung encoders, flaky reads and missing private storage; the failure tests check the debug log so they cannot pass without the failure happening). The page also accepts `?maxheld=2&aim=1500000` for tests (smaller memory cap, smaller size target so short clips split).
+Tests: `node --test tests/*.test.mjs` (rules) and `node tests/e2e-queue.mjs` (`QUEUE_DIR=queue` tests the old page; it expects the new behaviour, so some checks differ; drives a phone-sized Chromium through mixed batches, results hidden until the end, Share all / Save all, a full phone, orphan-file cleanup, the memory-mode pause, Stop and Retry, the 10-video limit, and simulated hung copies, silent and hung encoders, flaky reads and missing private storage; the failure tests check the debug log so they cannot pass without the failure happening). The page also accepts `?maxheld=2&aim=1500000&results=memory` for tests (`results=memory` turns disk results off) (smaller memory cap, smaller size target so short clips split).
 
 ## How it stays reliable on weak phones
 
 - The file is read lazily from disk, never loaded whole into memory.
 - Hardware video decode/encode (WebCodecs); one pass at a time, one part at a time.
-- Each part is under 20 MB, so at most a few small files are ever held in memory. After 3 unsaved parts it waits for you to save them.
+- Each part is under 20 MB and goes straight to disk, so memory stays flat however many videos are queued.
 - The screen is kept awake while working. A failed pass is retried, then retried in software.
 - A part that comes out too big is redone smaller, and if that still fails it is cut in two.
 - Quality rule: never below 480p and about 0.07 bits per pixel; if the video can't meet that in one piece it is split instead.
